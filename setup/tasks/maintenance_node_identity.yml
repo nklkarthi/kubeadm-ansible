@@ -1,0 +1,48 @@
+---
+- name: Read network and hostname facts for the guest
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+      - network
+
+- name: Read registered node addresses from the Kubernetes API
+  ansible.builtin.command:
+    argv: [kubectl, get, nodes, -o, json]
+  delegate_to: '{{ groups[control_plane_hosts][0] }}'
+  register: maintenance_registered_nodes
+  changed_when: false
+  check_mode: false
+
+- name: Match the guest's internal IP to its registered Kubernetes node
+  ansible.builtin.set_fact:
+    maintenance_node_matches: >-
+      {{ (maintenance_registered_nodes.stdout | from_json)['items']
+      | selectattr('status.addresses', 'defined')
+      | selectattr('status.addresses', 'contains', maintenance_node_address)
+      | map(attribute='metadata.name') | list }}
+  vars:
+    maintenance_node_address:
+      type: InternalIP
+      address: '{{ node_ip | default(ansible_facts.default_ipv4.address) }}'
+
+- name: Select the registered node and determine whether it was requested
+  ansible.builtin.set_fact:
+    maintenance_node_name: '{{ maintenance_node_matches | first | default("") }}'
+    maintenance_node_selected: >-
+      {{ target_nodes is not defined or
+      maintenance_targets | intersect(maintenance_node_aliases + maintenance_node_matches) | length > 0 }}
+  vars:
+    maintenance_targets: '{{ target_nodes.split(",") if target_nodes is string else target_nodes | default([]) }}'
+    maintenance_node_aliases:
+      - '{{ inventory_hostname }}'
+      - '{{ ansible_host | default(inventory_hostname) }}'
+      - '{{ ansible_facts.hostname }}'
+      - '{{ node_ip | default(ansible_facts.default_ipv4.address) }}'
+
+- name: Require a unique registered Kubernetes node for every selected guest
+  ansible.builtin.assert:
+    that: maintenance_node_matches | length == 1
+    fail_msg: >-
+      Expected a single Kubernetes node for {{ inventory_hostname }} at
+      {{ node_ip | default(ansible_facts.default_ipv4.address) }}.
+  when: maintenance_node_selected

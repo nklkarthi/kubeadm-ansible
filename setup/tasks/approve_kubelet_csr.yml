@@ -2,8 +2,7 @@
 - name: Identify the node requesting a serving certificate
   ansible.builtin.set_fact:
     csr_node_name: '{{ serving_csr.spec.username | regex_replace("^system:node:", "") }}'
-    csr_node_names: '{{ groups[cluster_hosts] | map("extract", hostvars, ["ansible_facts", "hostname"]) | list
-      }}'
+    csr_node_names: '{{ kubelet_node_names_by_host.values() | flatten }}'
 - name: Require an authenticated selected node and serving-only usages
   ansible.builtin.assert:
     that:
@@ -14,7 +13,8 @@
         == 0
 - name: Select the expected node address
   ansible.builtin.set_fact:
-    csr_node_host: '{{ groups[cluster_hosts][csr_node_names.index(csr_node_name)] }}'
+    csr_node_host: >-
+      {{ (kubelet_node_names_by_host | dict2items | selectattr('value', 'contains', csr_node_name) | first).key }}
 - name: Decode the public serving-certificate request
   ansible.builtin.shell:
     cmd: |

@@ -27,11 +27,37 @@
             combine({"serverTLSBootstrap": true})) | to_nice_yaml}} | to_json }}'
       register: kubelet_bootstrap_patch
       changed_when: '''(no change)'' not in kubelet_bootstrap_patch.stdout'
+    - name: Read the registered Kubernetes node identities
+      ansible.builtin.command: kubectl get nodes -o json
+      register: registered_kubelet_nodes
+      changed_when: false
+    - name: Match each inventory address to its registered node name
+      vars:
+        kubelet_inventory_address:
+          type: InternalIP
+          address: '{{ hostvars[item].node_ip | default(hostvars[item].ansible_facts.default_ipv4.address) }}'
+      ansible.builtin.set_fact:
+        kubelet_node_names_by_host: >-
+          {{ kubelet_node_names_by_host | default({}) | combine({item:
+          (registered_kubelet_nodes.stdout | from_json)['items']
+          | selectattr('status.addresses', 'defined')
+          | selectattr('status.addresses', 'contains', kubelet_inventory_address)
+          | map(attribute='metadata.name') | list}) }}
+      loop: '{{ groups[cluster_hosts] }}'
+    - name: Require a distinct registered node for each inventory host
+      ansible.builtin.assert:
+        that:
+          - item.value | length == 1
+          - kubelet_node_names_by_host.values() | flatten | unique | length == groups[cluster_hosts] | length
+        fail_msg: The selected inventory address must match exactly one registered Kubernetes node.
+      loop: '{{ kubelet_node_names_by_host | dict2items }}'
+      loop_control:
+        label: '{{ item.key }}'
     - name: Wait for selected kubelets to request their serving certificates
       ansible.builtin.command: kubectl get certificatesigningrequests -o json
       register: serving_csrs
       changed_when: false
-      until: (groups[cluster_hosts] | map('extract', hostvars, ['ansible_facts', 'hostname']) | list) | difference((serving_csrs.stdout
+      until: kubelet_node_names_by_host.values() | flatten | difference((serving_csrs.stdout
         | from_json)['items'] | selectattr('spec.signerName', 'equalto', 'kubernetes.io/kubelet-serving') |
         map(attribute='spec.username') | map('regex_replace', '^system:node:', '') | list) | length == 0
       retries: 24
