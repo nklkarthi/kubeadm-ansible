@@ -321,27 +321,41 @@ selected machines in this Vagrant project.
 
 ### Pluralsight lab
 
+Run the cloud playbooks from the repository directory on macOS or WSL. On a Mac
+with Homebrew configured on your shell's `PATH`, install the controller tools:
+
+```bash
+brew install ansible kubernetes-cli
+```
+
+The Mac needs SSH access to the Ubuntu guests. Local VM managers are only used
+for home labs. [Ansible control node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html#control-node-requirements) · [Homebrew installation](https://docs.brew.sh/Installation)
+
 ```bash
 cp inventories/pluralsight.ini.example inventories/pluralsight.ini
 ```
 
-Replace the example hostnames with the current lab servers. This inventory uses
-`cloud_user`, selects the `cloud_servers`, `master`, and `workers` groups, and
-adds a `pluralsight-kubeadm` context to `~/.kube/config`. The private inventory is
-gitignored.
+Replace the example hostnames with the lab servers' public DNS names. If
+Pluralsight changes a public IP, both controllers can keep using the same DNS
+name. This inventory uses `cloud_user`, selects the `cloud_servers`, `master`,
+and `workers` groups, and adds a `pluralsight-kubeadm` context to
+`~/.kube/config`. The private inventory is gitignored. Use the SSH identity
+available on the current controller. If you set
+`ansible_ssh_private_key_file`, use a path on that controller and ensure its
+public key is authorized on each guest.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
 ansible-playbook -i inventories/pluralsight.ini setup/kube_cluster.yml --ask-become-pass
+kubectl --context pluralsight-kubeadm get nodes
 ```
 
-The WSL context uses the control plane's public hostname on port 6443.
-The cluster nodes can use a private address by setting
-`control_plane_endpoint=PRIVATE_IP:6443` before bootstrap. Kubeadm includes the
-public hostname in the API certificate on new installations. Set
-`local_kube_api_server` to override the controller's API URL when needed.
-Set each host's `node_ip` when its default network interface is not the cluster
-interface.
+The controller's kubeconfig uses the public hostname on port 6443. Fresh
+Pluralsight clusters use the control plane's private address for node traffic
+and include the public hostname in the API certificate. Set
+`control_plane_endpoint` before bootstrap to override the cluster-side endpoint,
+or `local_kube_api_server` to override the controller's URL. Specify `node_ip`
+for guests that use a dedicated cluster interface.
 
 ## Kubernetes versions
 
@@ -373,7 +387,10 @@ kubectl get pods -A
 kubectl config get-contexts
 ```
 
-For Pluralsight, refresh and select the cloud context in the same default file:
+To switch between macOS and WSL for the same Pluralsight cluster, configure the
+cloud inventory and SSH access on each controller. Once the cluster is running,
+fetch its credentials on each controller. This also refreshes credentials
+after a rebuild:
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml --ask-become-pass

@@ -11,6 +11,15 @@
   import_playbook: hosts/controller_tools.yml
   when: (cni_plugin | default('calico') == 'cilium' or controller_image_cache | default(false) | bool) and
     not hostvars.localhost.controller_tools_ready | default(false) | bool
+- name: Verify kubectl on the Ansible controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Check that the controller can run kubectl
+      ansible.builtin.command: kubectl version --client
+      changed_when: false
+      check_mode: false
 - name: Setup Kubernetes Cluster
   import_playbook: hosts/firewall.yml
 - name: Install Kubernetes Dependencies

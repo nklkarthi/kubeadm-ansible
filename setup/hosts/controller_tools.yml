@@ -7,7 +7,8 @@
   vars_files:
     - ../vars/common.yml
   vars:
-    controller_brew_binary: '{{ "/home/linuxbrew/.linuxbrew/bin/brew" if ansible_facts.system == "Linux" else ("/opt/homebrew/bin/brew" if ansible_facts.architecture in ["arm64", "aarch64"] else "/usr/local/bin/brew") }}'
+    controller_default_brew: '{{ "/home/linuxbrew/.linuxbrew/bin/brew" if ansible_facts.system == "Linux" else ("/opt/homebrew/bin/brew" if ansible_facts.architecture in ["arm64", "aarch64"] else "/usr/local/bin/brew") }}'
+    controller_brew_binary: '{{ controller_brew_on_path.stdout | trim if controller_brew_on_path.rc == 0 else controller_default_brew }}'
     controller_required_tools: >-
       {{ [{"formula": "kubernetes-cli", "command": "kubectl", "version": tool_versions.kubectl, "version_args": ["version", "--client", "--output=json"]},
           {"formula": "helm", "command": "helm", "version": tool_versions.helm, "version_args": ["version", "--short"]},
@@ -44,6 +45,12 @@
         that:
           - ansible_facts.system in ['Linux', 'Darwin']
           - ansible_facts.architecture in ['x86_64', 'aarch64', 'arm64']
+    - name: Find Homebrew on the controller's PATH
+      ansible.builtin.command: which brew
+      register: controller_brew_on_path
+      changed_when: false
+      failed_when: false
+      check_mode: false
     - name: Locate the controller's Homebrew installation
       ansible.builtin.command:
         argv: ['{{ controller_brew_binary }}', --prefix]

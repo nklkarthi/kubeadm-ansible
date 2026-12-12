@@ -7,6 +7,9 @@
     cni: '{{ cni_plugin | default(''calico'') }}'
     calico_version: '{{ calico_ver | default(tool_versions.calico) }}'
     cilium_version: '{{ cilium_ver | default(tool_versions.cilium) }}'
+    primary_node_ip: '{{ node_ip | default(ansible_facts.default_ipv4.address) }}'
+    default_control_plane_host: >-
+      {{ primary_node_ip if lab_environment | default('') == 'pluralsight' else ansible_host | default(inventory_hostname) }}
   tasks:
     - name: Validate the selected CNI
       ansible.builtin.assert:
@@ -35,17 +38,17 @@
           apiVersion: kubeadm.k8s.io/v1beta4
           kind: InitConfiguration
           localAPIEndpoint:
-            advertiseAddress: "{{ node_ip | default(ansible_facts['default_ipv4']['address']) }}"
+            advertiseAddress: "{{ primary_node_ip }}"
           nodeRegistration:
             criSocket: unix:///run/containerd/containerd.sock
             kubeletExtraArgs:
               - name: node-ip
-                value: "{{ node_ip | default(ansible_facts['default_ipv4']['address']) }}"
+                value: "{{ primary_node_ip }}"
           ---
           apiVersion: kubeadm.k8s.io/v1beta4
           kind: ClusterConfiguration
           kubernetesVersion: "{{ installed_kubeadm.stdout }}"
-          controlPlaneEndpoint: "{{ control_plane_endpoint | default((ansible_host | default(inventory_hostname)) ~ ':6443') }}"
+          controlPlaneEndpoint: "{{ control_plane_endpoint | default(default_control_plane_host ~ ':6443') }}"
           {% if local_kube_api_server | length > 0 %}
           apiServer:
             certSANs:
