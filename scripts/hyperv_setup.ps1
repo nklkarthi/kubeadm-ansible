@@ -23,7 +23,20 @@ if ($RebuildLinuxVm -and ($LabPlaybook -ne 'setup/hosts/linux_vms.yml' -or $Inve
 }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+$isAdministrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$hypervReady = $false
+if ($StartLab -and -not $isAdministrator -and $WindowsUser -eq $identity.Name -and
+    $principal.IsInRole([Security.Principal.SecurityIdentifier]::new('S-1-5-32-578'))) {
+    try {
+        Import-Module Hyper-V
+        [void](Get-VMHost)
+        $existingSwitch = Get-VMSwitch -Name $SwitchName -ErrorAction Stop
+        $hypervReady = (Get-Service vmms).Status -eq 'Running' -and $existingSwitch.SwitchType -eq 'External'
+    } catch {
+        Write-Verbose "Hyper-V host setup requires elevation: $($_.Exception.Message)"
+    }
+}
+if (-not $isAdministrator -and -not $hypervReady) {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $PSCommandPath + '"'),
                    '-SwitchName', ('"' + $SwitchName + '"'), '-BridgeDescription', ('"' + $BridgeDescription + '"'),
                    '-WindowsUser', ('"' + $WindowsUser + '"'))
@@ -44,45 +57,51 @@ $reportFile = Join-Path $reportDirectory 'status.json'
 Start-Transcript -Path (Join-Path $reportDirectory 'setup.log') -Force
 try {
     $restartNeeded = $false
-    if (-not (Get-Service vmms -ErrorAction SilentlyContinue)) {
-        $dism = Join-Path $env:SystemRoot 'System32\dism.exe'
-        $feature = & $dism /Online /Get-FeatureInfo /FeatureName:Microsoft-Hyper-V-All /English
-        if ($LASTEXITCODE -ne 0) { throw "Unable to query Hyper-V: DISM exit $LASTEXITCODE" }
-        if (($feature -join "`n") -notmatch '(?m)^State\s*:\s*Enabled\s*$') {
-            & $dism /Online /Enable-Feature /FeatureName:Microsoft-Hyper-V-All /All /NoRestart /English | Out-Host
-            if ($LASTEXITCODE -notin @(0, 3010)) { throw "Unable to enable Hyper-V: DISM exit $LASTEXITCODE" }
-            $restartNeeded = $LASTEXITCODE -eq 3010
+    if ($hypervReady) {
+        Write-Host 'Using existing Hyper-V Administrators permissions and the external lab switch.'
+    } else {
+        if (-not (Get-Service vmms -ErrorAction SilentlyContinue)) {
+            $dism = Join-Path $env:SystemRoot 'System32\dism.exe'
+            $feature = & $dism /Online /Get-FeatureInfo /FeatureName:Microsoft-Hyper-V-All /English
+            if ($LASTEXITCODE -ne 0) { throw "Unable to query Hyper-V: DISM exit $LASTEXITCODE" }
+            if (($feature -join "`n") -notmatch '(?m)^State\s*:\s*Enabled\s*$') {
+                & $dism /Online /Enable-Feature /FeatureName:Microsoft-Hyper-V-All /All /NoRestart /English | Out-Host
+                if ($LASTEXITCODE -notin @(0, 3010)) { throw "Unable to enable Hyper-V: DISM exit $LASTEXITCODE" }
+                $restartNeeded = $LASTEXITCODE -eq 3010
+            }
         }
-    }
-    try {
-        Start-Service vmms
-        Import-Module Hyper-V
-        [void](Get-VMHost)
-    } catch {
-        if ($restartNeeded) {
-            @{Status='restart-required'; RestartNeeded=$true; Switch=$SwitchName} | ConvertTo-Json | Set-Content $reportFile
-            exit 3010
+        try {
+            Start-Service vmms
+            Import-Module Hyper-V
+            [void](Get-VMHost)
+        } catch {
+            if ($restartNeeded) {
+                @{Status='restart-required'; RestartNeeded=$true; Switch=$SwitchName} | ConvertTo-Json | Set-Content $reportFile
+                exit 3010
+            }
+            throw
         }
-        throw
+        $administrators = Get-LocalGroup -SID 'S-1-5-32-578'
+        $userSid = [Security.Principal.NTAccount]::new($WindowsUser).Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($userSid -notin @(Get-LocalGroupMember -Group $administrators.Name | ForEach-Object {$_.SID.Value})) {
+            Add-LocalGroupMember -Group $administrators.Name -Member $WindowsUser
+        }
+        $existingSwitch = Get-VMSwitch -Name $SwitchName -ErrorAction SilentlyContinue
+        if (-not $existingSwitch) {
+            $adapter = @(Get-NetAdapter -Physical | Where-Object {$_.InterfaceDescription -eq $BridgeDescription -and $_.Status -eq 'Up'})
+            if ($adapter.Count -ne 1) { throw 'Select one connected physical adapter for the lab switch.' }
+            $existingSwitch = New-VMSwitch -Name $SwitchName -NetAdapterName $adapter[0].Name -AllowManagementOS $true
+        }
+        if ($existingSwitch.SwitchType -ne 'External') { throw 'The selected lab switch must connect to the physical LAN.' }
     }
-    $administrators = Get-LocalGroup -SID 'S-1-5-32-578'
-    $userSid = [Security.Principal.NTAccount]::new($WindowsUser).Translate([Security.Principal.SecurityIdentifier]).Value
-    if ($userSid -notin @(Get-LocalGroupMember -Group $administrators.Name | ForEach-Object {$_.SID.Value})) {
-        Add-LocalGroupMember -Group $administrators.Name -Member $WindowsUser
-    }
-    $existingSwitch = Get-VMSwitch -Name $SwitchName -ErrorAction SilentlyContinue
-    if (-not $existingSwitch) {
-        $adapter = @(Get-NetAdapter -Physical | Where-Object {$_.InterfaceDescription -eq $BridgeDescription -and $_.Status -eq 'Up'})
-        if ($adapter.Count -ne 1) { throw 'Select one connected physical adapter for the lab switch.' }
-        $existingSwitch = New-VMSwitch -Name $SwitchName -NetAdapterName $adapter[0].Name -AllowManagementOS $true
-    }
-    if ($existingSwitch.SwitchType -ne 'External') { throw 'The selected lab switch must connect to the physical LAN.' }
     @{Status='ready'; RestartNeeded=$restartNeeded; Switch=$existingSwitch.Name; WindowsUser=$WindowsUser} | ConvertTo-Json | Set-Content $reportFile
     if ($StartLab) {
         if (-not $WslDistribution -or -not $LinuxUser -or -not $LabRepository.StartsWith('/')) {
             throw 'StartLab requires WslDistribution, LinuxUser and an absolute Linux LabRepository path.'
         }
         $ansible = $LabRepository.TrimEnd('/') + '/.venv/bin/ansible-playbook'
+        & wsl.exe --distribution $WslDistribution --user $LinuxUser --exec /usr/bin/test -x $ansible
+        if ($LASTEXITCODE -ne 0) { $ansible = 'ansible-playbook' }
         $wslPath = & wsl.exe --distribution $WslDistribution --user $LinuxUser --exec /usr/bin/printenv PATH
         if ($LASTEXITCODE -ne 0) { throw 'Unable to read the WSL controller PATH.' }
         $controllerPath = '/home/linuxbrew/.linuxbrew/bin:' + ($wslPath -join '').Trim()

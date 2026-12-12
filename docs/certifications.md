@@ -43,16 +43,16 @@ checks. Run the commands in the WSL terminal, from the repository directory.
 
 On WSL, create a completely fresh CKAD lab in this order:
 
-1. Open a WSL terminal in this repository and run `source .venv/bin/activate`.
-2. Run the command below. It opens a Windows administrator consent prompt.
-3. Select **Yes** in that prompt. The elevated Windows terminal runs Ansible
-   back in WSL; leave it open until provisioning and verification finish.
+1. Open a WSL terminal in this repository with `ansible-playbook` available on `PATH`.
+2. Run the command below. It checks Hyper-V access and the external lab switch.
+3. If Windows host setup needs elevation, select **Yes** in its consent prompt.
+   An already configured host with active Hyper-V Administrators membership
+   needs no elevation. Leave the terminal open until Ansible finishes.
 4. Check that the run succeeds, then use `kubectl get nodes` from WSL. The
    launcher prepares the controller kubeconfig automatically.
 
 ```bash
-source .venv/bin/activate
-pwsh.exe -NoProfile -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Certifications ckad
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Certifications ckad
 ```
 
 The launcher selects the inventory and profile and runs
@@ -61,8 +61,8 @@ If Windows cancels the consent prompt, provisioning does not begin. Run the
 command again and accept the prompt. Windows saves the run log at
 `%LOCALAPPDATA%\Temp\kubeadm-hyperv\ckad-fresh.log`.
 
-On macOS, or from WSL launched with Windows administrator privileges, activate
-`.venv` in the repository directory and use Ansible directly:
+On macOS, or on WSL with Hyper-V, its external lab switch and active Hyper-V
+Administrators membership already configured, run Ansible from the repository directory:
 
 ```bash
 ansible-playbook -i setup/inventory setup/fresh_certification.yml -e @profiles/certifications/ckad.yml
@@ -149,7 +149,7 @@ on the worker. The two extra control planes use 2 CPUs and 2 GB each; Vagrant
 stops worker-02 while they are needed. Do not start this topology for another
 certification unless an exercise explicitly needs it.
 
-From an administrator session on Windows, run the Hyper-V helper with
+From WSL, run the Hyper-V helper with
 `-Inventory inventories/ha.ini -LabPlaybook setup/hosts/ha_lab.yml` in addition
 to the WSL arguments shown in the README. Then build or rebuild the CKA profile
 with `-i inventories/ha.ini`. Its checks include loss of the primary API server
@@ -166,7 +166,7 @@ main VMs, then select the next certification profile with `rebuild_lab=true`.
 
 Use `inventories/lfcs.ini` with `setup/hosts/linux_vms.yml` to create the optional
 2 CPU, 2 GB guest. On Windows, pass that inventory and playbook to the same
-administrator Hyper-V helper. This stops the three main Kubernetes VMs while
+Hyper-V helper. This stops the three main Kubernetes VMs while
 the Linux-only guest is selected. Once the guest is running:
 
 ```bash
@@ -365,13 +365,26 @@ The Collector, mesh, policy and delivery controllers remain in the cluster.
 
 ## Resources and cleanup
 
+To pause the local cluster overnight and resume the same environment, use the
+README's [VM stop and start commands](../README.md#maintenance). These retain
+VM disks and installed workloads. The node-draining maintenance playbook does
+not power off VMs, and the fresh-certification entry point replaces them.
+
+To finish a fresh certification lab, follow the README's
+[WSL cleanup command](../README.md#destroy-the-lab-and-reclaim-disk-space).
+It runs `setup/maintenance/lab_cleanup.yml` to destroy all managed guests and
+their writable disks, remove lab caches and unused base boxes, and preserve
+controller tools, the shared SSH key and verification reports. Use
+`-LabPlaybook setup/maintenance/lab_cleanup.yml` in the launcher, without
+`-Certifications`; the latter creates a fresh lab.
+
 Keep the base cluster and one exercise stack active at a time. Measure VM RAM
 and storage before adding observability or platform components. Use separate
 labs when exercises require incompatible Kubernetes versions or CNIs.
 
 To replace the current local certification environment with a clean minimal
 Kubernetes cluster, run `setup/fresh_cluster.yml` with the home inventory. On
-Windows, pass `-LabPlaybook setup/fresh_cluster.yml` to the administrator
+Windows, pass `-LabPlaybook setup/fresh_cluster.yml` to the
 Hyper-V helper. This removes the selected certification's VMs and writable
 disks, recreates the three main guests, and verifies the functional base.
 

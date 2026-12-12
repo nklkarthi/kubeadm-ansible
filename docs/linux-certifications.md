@@ -12,7 +12,7 @@ does not demonstrate mastery of either syllabus.
 
 ## Prepare and connect
 
-Activate `.venv` and run commands from the repository directory on WSL or macOS.
+Run commands from the repository directory on WSL or macOS with `ansible-playbook` on `PATH`.
 Create only the selected Linux guest, preserving the other Linux guest:
 
 ```bash
@@ -25,7 +25,7 @@ For LFCA, replace both `lfcs` paths with `lfca`. On Windows, use this WSL comman
 for the VM-creation step if the terminal lacks Hyper-V management privileges:
 
 ```bash
-pwsh.exe -NoProfile -File "$(wslpath -w scripts/hyperv_setup.ps1)" \
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" \
   -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" \
   -LabRepository "$PWD" -Inventory inventories/lfca.ini \
   -LabPlaybook setup/hosts/linux_vms.yml
@@ -219,6 +219,10 @@ rebuild only its VM when a clean OS is required.
 
 ## Stop, destroy and reclaim space
 
+For all certification VMs, including the Kubernetes cluster, use the README's
+[full lab cleanup command](../README.md#destroy-the-lab-and-reclaim-disk-space).
+The commands below select only the two Linux guests.
+
 To finish with both Linux labs, stop and destroy their VMs and writable disks,
 then remove regenerable lab downloads and unused base boxes:
 
@@ -229,7 +233,7 @@ ansible-playbook -i inventories/lfcs.ini setup/maintenance/linux_cleanup.yml
 On WSL, use the Windows launch option for the same cleanup playbook:
 
 ```bash
-pwsh.exe -NoProfile -File "$(wslpath -w scripts/hyperv_setup.ps1)" \
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" \
   -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" \
   -LabRepository "$PWD" -Inventory inventories/lfcs.ini \
   -LabPlaybook setup/maintenance/linux_cleanup.yml

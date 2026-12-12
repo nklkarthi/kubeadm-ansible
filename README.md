@@ -51,7 +51,8 @@ Pass `-e @profiles/certifications/cnpe.yml` when starting these VMs through
 `setup/hosts/vagrant.yml` outside the certification entry point.
 The dedicated LFCS and LFCA guests use 2 CPUs and 2 GB each without Kubernetes.
 
-Install the controller tools in a virtual environment:
+Use an existing Ansible installation on your controller's `PATH`. If you want
+the pinned development tools, create and activate a repository-local environment:
 
 ```bash
 python3.14 -m venv .venv
@@ -59,8 +60,8 @@ source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 ```
 
-Ubuntu controllers need the matching `python3.14-venv` package for the standard
-`venv` command. Activate `.venv` before running validation or deployment.
+Ubuntu controllers need the matching `python3.14-venv` package to create this
+optional environment. The full validation script also requires `ansible-lint`.
 
 Certification profiles prepare their clients on the WSL or macOS controller.
 To prepare clients separately from VM creation, select the same profile:
@@ -111,21 +112,25 @@ Run the following in **WSL Bash or Zsh**, from the directory containing this
 README. Use this workflow when the VMs do not exist, including after cleanup,
 or when you want to replace the previous certification environment.
 
-1. Run the commands below. If `.venv` does not exist, complete the controller
-   installation under [Requirements](#requirements) first.
-2. The launcher opens the Windows administrator consent prompt
-   required for Hyper-V VM creation and deletion.
-3. Select **Yes**. Leave the elevated Windows terminal open while it runs
-   Ansible back in WSL to create the guests, install the selected certification
-   and run its functional checks.
+1. Run the commands below with `ansible-playbook` available in WSL. The launcher
+   uses the repository `.venv` when present and otherwise resolves Ansible on the WSL `PATH`.
+2. The launcher checks Hyper-V access and the external lab switch. It reuses
+   active Hyper-V Administrators membership on an already configured host.
+3. If host setup requires Windows elevation, select **Yes** in the administrator
+   consent prompt. Leave the terminal open while Ansible creates the guests,
+   installs the selected certification and runs its functional checks.
 4. After a successful run, use `kubectl get nodes` from WSL. The launcher also
    prepares your kubeconfig. For later configuration changes, use
    `setup/certification_lab.yml` with the same profile.
 
 ```bash
-source .venv/bin/activate
-pwsh.exe -NoProfile -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Certifications ckad
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Certifications ckad
 ```
+
+`-ExecutionPolicy Bypass` allows the unsigned repository script to load through
+the WSL network path. It applies only to this PowerShell process and its child
+sessions; Windows' persistent execution-policy settings remain unchanged.
+See [PowerShell execution-policy scopes](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies#execution-policy-scope-and-precedence).
 
 After the launcher finishes successfully, check access from the same WSL terminal:
 
@@ -145,6 +150,13 @@ operation was canceled, provisioning has not begun: run the command again and
 accept the administrator prompt. The Windows run log is
 `%LOCALAPPDATA%\Temp\kubeadm-hyperv\ckad-fresh.log` for CKAD.
 
+With Hyper-V and the lab switch already configured and your Hyper-V
+Administrators membership active, you can also run the fresh entry point directly:
+
+```bash
+ansible-playbook -i setup/inventory setup/fresh_certification.yml -e @profiles/certifications/ckad.yml
+```
+
 A fresh certification run deletes **all managed lab VMs and their writable disks**,
 then creates only the selected environment. To keep the other Linux guest, use
 the targeted Linux workflow in the [Linux guide](docs/linux-certifications.md).
@@ -152,13 +164,44 @@ Normal configuration runs use `setup/certification_lab.yml` and require running,
 SSH-accessible guests; they do not create or start VMs. After destroying the lab,
 use the fresh workflow first.
 
+### Destroy the lab and reclaim disk space
+
+When finished practising, run this from the repository directory in WSL. It
+**destroys all managed lab VMs and their writable disks**, including any Linux,
+HA or ClusterMesh guests. All workloads and practice data inside those VMs are
+deleted.
+
+```bash
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Inventory setup/inventory -LabPlaybook setup/maintenance/lab_cleanup.yml
+```
+
+Here `-StartLab` launches the specified cleanup playbook; `-LabPlaybook` selects
+the operation. Do not include `-Certifications ckad` in this command, because
+that selects a fresh installation instead of cleanup.
+
+The cleanup removes lab download/image/chart caches, obsolete UI access files
+and unused lab base boxes. It preserves the repository, `.venv`, installed
+controller tools, shared SSH key and private verification reports. Base boxes
+still used by another VM are retained. The next fresh setup downloads any
+removed base box again.
+
+After cleanup succeeds, verify the VM states:
+
+```bash
+./scripts/vagrant.sh status
+```
+
+Every managed machine should show `not_created`. The Windows cleanup log is
+`%LOCALAPPDATA%\Temp\kubeadm-hyperv\lab_cleanup.yml.log`.
+To delete only the LFCS and LFCA guests, use the scoped command in the
+[Linux cleanup guide](docs/linux-certifications.md#stop-destroy-and-reclaim-space).
+
 ### Configure or test an existing lab
 
 With the VMs running and reachable, use this command from the repository in WSL
 or macOS. It reconciles CKAD configuration and runs the functional checks:
 
 ```bash
-source .venv/bin/activate
 ansible-playbook -i setup/inventory setup/certification_lab.yml -e @profiles/certifications/ckad.yml
 ```
 
@@ -168,6 +211,20 @@ the two-cluster CCA workflow with `inventories/cca.ini`, or the CKA HA workflow
 with `inventories/ha.ini`. LFCS and LFCA require their dedicated Linux inventories.
 For a fresh local environment on macOS, use `setup/fresh_certification.yml`
 with the matching inventory and profile.
+
+To create missing default CKAD guests and check each stage separately on an
+already configured WSL host, run these commands one at a time:
+
+```bash
+ansible-playbook -i setup/inventory setup/validate_profile.yml -e @profiles/certifications/ckad.yml
+ansible-playbook -i setup/inventory setup/hosts/vagrant.yml
+ansible -i setup/inventory cluster_nodes -m ansible.builtin.ping
+ansible-playbook -i setup/inventory tests/local_vms.yml
+ansible-playbook -i setup/inventory setup/certification_lab.yml -e @profiles/certifications/ckad.yml
+```
+
+Continue only when each command succeeds. This staged workflow preserves
+existing guests; use the fresh entry point above to replace a previous lab.
 
 Fresh runs deliberately replace infrastructure. Existing-environment runs
 reconcile managed configuration. Their default verification creates and removes
@@ -246,9 +303,11 @@ addresses outside the router's DHCP pool. macOS uses VirtualBox and defaults to 
 bridge; override `VAGRANT_LAB_BRIDGE` for a different adapter.
 
 Windows VM creation and deletion require Hyper-V management privileges. Use an
-administrator terminal or the WSL launch command above. It reports any required
-Windows restart. A comma-separated certification list runs fresh labs in sequence
-and stops on failure; use one profile at a time for study.
+active Hyper-V Administrators membership or an administrator terminal. The WSL
+launcher reuses existing access and requests elevation only for host setup that
+needs it. It reports any required Windows restart. A comma-separated certification
+list runs fresh labs in sequence and stops on failure; use one profile at a time
+for study.
 
 ```bash
 ansible-playbook setup/hosts/vagrant.yml -e vagrant_state=status
@@ -268,17 +327,21 @@ cp inventories/pluralsight.ini.example inventories/pluralsight.ini
 
 Replace the example hostnames with the current lab servers. This inventory uses
 `cloud_user`, selects the `cloud_servers`, `master`, and `workers` groups, and
-keeps a separate `pluralsight-kubeadm` context. The private inventory is gitignored.
+adds a `pluralsight-kubeadm` context to `~/.kube/config`. The private inventory is
+gitignored.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
 ansible-playbook -i inventories/pluralsight.ini setup/kube_cluster.yml --ask-become-pass
 ```
 
-Set `control_plane_endpoint=HOST:6443` when the Kubernetes API should use a
-particular reachable hostname. Set each host's `node_ip` when its default network
-interface is not the cluster interface. The endpoint must be chosen before init
-so kubeadm includes it in the server certificate.
+The WSL context uses the control plane's public hostname on port 6443.
+The cluster nodes can use a private address by setting
+`control_plane_endpoint=PRIVATE_IP:6443` before bootstrap. Kubeadm includes the
+public hostname in the API certificate on new installations. Set
+`local_kube_api_server` to override the controller's API URL when needed.
+Set each host's `node_ip` when its default network interface is not the cluster
+interface.
 
 ## Kubernetes versions
 
@@ -310,11 +373,17 @@ kubectl get pods -A
 kubectl config get-contexts
 ```
 
-Pass the cloud inventory to the fetch playbook when using Pluralsight. Set
-`local_kube_context` to keep additional labs under distinct names. Set
-`local_kubeconfig` for a destination other than `~/.kube/config`; if `KUBECONFIG`
-is set in your shell, ensure it selects that file. Credentials in `artifacts/`
-and the local kubeconfig are private and must not be committed.
+For Pluralsight, refresh and select the cloud context in the same default file:
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml --ask-become-pass
+```
+
+Set `local_kube_context` to keep additional labs under distinct names.
+`local_kubeconfig` is optional for workflows that need a custom destination.
+If your shell still points `KUBECONFIG` at an old lab file, run
+`unset KUBECONFIG` to use `~/.kube/config`. Credentials in `artifacts/` and the
+local kubeconfig are private and must not be committed.
 
 ## Optional playbooks
 
@@ -418,21 +487,63 @@ To finish with disposable Linux labs, use
 [Linux guide](docs/linux-certifications.md#stop-destroy-and-reclaim-space).
 `setup/maintenance/controller_cleanup.yml` clears completed Homebrew downloads
 and pip caches while keeping installed controller tools and `.venv`.
-`setup/maintenance/lab_cleanup.yml` destroys every managed local VM and its
-writable disks, removes obsolete service-access details and clears lab caches.
-Use the Windows launch option for VM deletion from WSL.
+For VM deletion and lab-cache removal, follow
+[Destroy the lab and reclaim disk space](#destroy-the-lab-and-reclaim-disk-space).
 
 ## Maintenance
 
+To stop the default three-node local Kubernetes lab overnight while retaining
+its installed cluster, workloads and disks, run from the repository in WSL or
+macOS with `ansible-playbook` available on `PATH`:
+
 ```bash
-ansible-playbook setup/maintenance/cluster-maintenance.yml -e action=status
-ansible-playbook setup/maintenance/cluster-maintenance.yml -e action=shutdown
-ansible-playbook setup/maintenance/cluster-maintenance.yml -e action=startup
+ansible-playbook -i setup/inventory setup/hosts/vagrant.yml -e vagrant_state=stopped
 ```
 
-Drain respects disruption budgets and stops on failure. Set
+This powers off only `master`, `worker-01` and `worker-02`; Windows/WSL stays
+available and other certification guests keep their current state. It does not drain pods or
+destroy VMs. Tomorrow, start the same guests and verify the existing cluster:
+
+```bash
+ansible-playbook -i setup/inventory setup/hosts/vagrant.yml -e vagrant_state=started
+ansible-playbook -i setup/inventory setup/cluster/verify_cluster.yml -e @profiles/certifications/ckad.yml
+```
+
+Change the profile in the verification command to the one used for installation.
+Existing guests start without rerunning their Vagrant provisioners. Use the
+fresh-certification command only when you intend to replace the lab.
+
+For Pluralsight VMs, use **Stop Server** and **Start Server** in the Cloud Servers
+dashboard. [Pluralsight Cloud Servers guide](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers)
+
+Use `-i inventories/pluralsight.ini` for any Kubernetes maintenance commands
+against those servers.
+
+The following commands perform **Kubernetes node maintenance**. In this
+interface, `action=shutdown` means drain and `action=startup` means wait for
+readiness and uncordon; neither command powers a VM off or on. Use them for
+node-draining exercises, selecting the node explicitly:
+
+```bash
+ansible-playbook setup/maintenance/cluster-maintenance.yml -e action=status
+ansible-playbook setup/maintenance/cluster-maintenance.yml -e action=shutdown -e target_nodes=kube-worker-01
+ansible-playbook setup/maintenance/cluster-maintenance.yml -e action=startup -e target_nodes=kube-worker-01
+```
+
+Drain respects disruption budgets and stops on failure. Pods with `emptyDir`
+volumes also block a drain by default. Set
 `drain_delete_emptydir_data=true` or `drain_force=true` only when required by the
 exercise. `target_nodes` accepts inventory addresses or Kubernetes hostnames.
+
+A failed drain can leave nodes `SchedulingDisabled`. If that happened before
+an overnight stop, restore scheduling while the cluster is still running:
+
+```bash
+ansible-playbook -i setup/inventory setup/maintenance/cluster-maintenance.yml -e action=startup
+```
+
+Then use `vagrant_state=stopped` above. If the VMs are already off, start them
+first, run the uncordon command, and verify the cluster.
 
 `setup/maintenance/kube_reset.yml` resets the selected cluster. It does not erase the whole
 containerd store; optional unused-image pruning uses `reset_prune_images=true`.
