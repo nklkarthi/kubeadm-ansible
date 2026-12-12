@@ -209,6 +209,24 @@
         - name: Require the repeat merge to make no change
           ansible.builtin.assert:
             that: not local_kubeconfig_result.changed
+        - name: Import the same credentials with a public controller endpoint
+          ansible.builtin.include_tasks: ../setup/tasks/install_local_kubeconfig.yml
+          vars:
+            local_kubeconfig: '{{ test_directory.path }}/config'
+            fetched_kubeconfig: '{{ test_directory.path }}/fetched'
+            local_kube_context: pluralsight-kubeadm
+            local_kube_api_server: https://lab.example:6443
+        - name: Read the updated controller configuration
+          ansible.builtin.set_fact:
+            public_config: '{{ lookup("ansible.builtin.file", test_directory.path ~ "/config") | from_yaml }}'
+        - name: Verify the public context keeps the fetched CA and preserves existing contexts
+          ansible.builtin.assert:
+            that:
+              - public_config['current-context'] == 'pluralsight-kubeadm'
+              - public_config.clusters[:2] == merged_document.clusters
+              - public_config.clusters[2].cluster.server == 'https://lab.example:6443'
+              - public_config.clusters[2].cluster['tls-server-name'] == 'lab.example'
+              - public_config.clusters[2].cluster['certificate-authority-data'] == 'bGFiLWNh'
         - name: Write a runtime fixture with unrelated imports and settings
           ansible.builtin.copy:
             dest: '{{ test_directory.path }}/containerd.toml'

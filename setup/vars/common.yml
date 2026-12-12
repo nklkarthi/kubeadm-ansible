@@ -101,6 +101,7 @@ cilium_lab_mesh_clusters:
     ips: [192.168.101.39]
     port: 32379
 lab_access_host: '{{ hostvars[groups[control_plane_hosts][0]].ansible_host | default(groups[control_plane_hosts][0]) }}'
+local_kube_api_server: '{{ "https://" ~ lab_access_host ~ ":6443" if lab_environment | default("") == "pluralsight" else "" }}'
 repository_root: '{{ ansible_config_file | dirname }}'
 helm_binary: '{{ hostvars.localhost.controller_binaries.helm | default("helm") }}'
 registry_binary: '{{ hostvars.localhost.controller_binaries.crane | default("crane") }}'

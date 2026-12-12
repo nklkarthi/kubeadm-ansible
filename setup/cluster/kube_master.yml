@@ -46,6 +46,11 @@
           kind: ClusterConfiguration
           kubernetesVersion: "{{ installed_kubeadm.stdout }}"
           controlPlaneEndpoint: "{{ control_plane_endpoint | default((ansible_host | default(inventory_hostname)) ~ ':6443') }}"
+          {% if local_kube_api_server | length > 0 %}
+          apiServer:
+            certSANs:
+              - {{ (local_kube_api_server | ansible.builtin.urlsplit('hostname')) | to_json }}
+          {% endif %}
           networking:
             podSubnet: "{{ pod_network_cidr | default('10.244.0.0/16') }}"
             serviceSubnet: "{{ service_network_cidr | default('10.96.0.0/12') }}"
