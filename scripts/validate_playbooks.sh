@@ -3,7 +3,7 @@ set -eu
 repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 count=0
-for inventory in setup/inventory inventories/pluralsight.ini.example; do
+for inventory in setup/inventory inventories/pluralsight.ini; do
     for playbook in setup/*.yml setup/cluster/*.yml setup/addons/*.yml setup/security/*.yml setup/hosts/*.yml setup/maintenance/*.yml; do
         ansible-playbook -i "$inventory" "$playbook" --syntax-check >/dev/null
         count=$((count + 1))
@@ -50,7 +50,7 @@ expect_profile_failure inventories/ha.ini profiles/certifications/ckad.yml 'Use 
 expect_profile_failure setup/inventory profiles/certifications/ckad.yml 'Select known, unique components' -e '{"certification_addons":["monitoring"]}'
 expect_profile_failure setup/inventory profiles/certifications/ckad.yml 'Select a profile from profiles/certifications' -e certification=unknown
 ansible-playbook -i inventories/ha.ini setup/validate_profile.yml -e @profiles/certifications/cka.yml -e certification_fresh_run=true >/dev/null
-ansible-playbook -i inventories/pluralsight.ini.example setup/validate_profile.yml -e @profiles/certifications/cca.yml >/dev/null
+ansible-playbook -i inventories/pluralsight.ini setup/validate_profile.yml -e @profiles/certifications/cca.yml >/dev/null
 printf '%s\n' '17 fresh-profile contracts, HA/cloud variants and 7 invalid combinations checked'
 printf '%s syntax checks passed\n' "$count"
 ansible-lint --offline

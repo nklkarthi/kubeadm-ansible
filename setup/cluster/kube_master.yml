@@ -40,6 +40,9 @@
           localAPIEndpoint:
             advertiseAddress: "{{ primary_node_ip }}"
           nodeRegistration:
+          {% if node_name is defined %}
+            name: {{ node_name | to_json }}
+          {% endif %}
             criSocket: unix:///run/containerd/containerd.sock
             kubeletExtraArgs:
               - name: node-ip
@@ -97,13 +100,15 @@
       when: allow_single_node | default(false) | bool
       block:
         - name: Read the standalone node's taints
-          ansible.builtin.command: kubectl get node {{ ansible_facts.hostname }} -o json
+          ansible.builtin.command:
+            argv: [kubectl, get, node, '{{ node_name | default(ansible_facts.hostname) }}', -o, json]
           environment:
             KUBECONFIG: /etc/kubernetes/admin.conf
           register: standalone_node
           changed_when: false
         - name: Remove the control-plane scheduling restriction from the standalone lab
-          ansible.builtin.command: kubectl taint node {{ ansible_facts.hostname }} node-role.kubernetes.io/control-plane:NoSchedule-
+          ansible.builtin.command:
+            argv: [kubectl, taint, node, '{{ node_name | default(ansible_facts.hostname) }}', node-role.kubernetes.io/control-plane:NoSchedule-]
           environment:
             KUBECONFIG: /etc/kubernetes/admin.conf
           when: (standalone_node.stdout | from_json).spec.taints | default([]) | selectattr('key', 'equalto', 'node-role.kubernetes.io/control-plane') | list | length > 0

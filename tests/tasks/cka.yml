@@ -14,7 +14,7 @@
           - exec
           - -n
           - kube-system
-          - etcd-{{ ansible_facts.hostname }}
+          - etcd-{{ node_name | default(ansible_facts.hostname) }}
           - --
           - etcdctl
           - --endpoints=https://127.0.0.1:2379
@@ -32,7 +32,7 @@
           - exec
           - -n
           - kube-system
-          - etcd-{{ ansible_facts.hostname }}
+          - etcd-{{ node_name | default(ansible_facts.hostname) }}
           - --
           - etcdutl
           - snapshot
@@ -48,7 +48,7 @@
           - exec
           - -n
           - kube-system
-          - etcd-{{ ansible_facts.hostname }}
+          - etcd-{{ node_name | default(ansible_facts.hostname) }}
           - --
           - etcdutl
           - snapshot

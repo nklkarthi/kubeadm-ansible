@@ -331,18 +331,13 @@ brew install ansible kubernetes-cli
 The Mac needs SSH access to the Ubuntu guests. Local VM managers are only used
 for home labs. [Ansible control node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html#control-node-requirements) · [Homebrew installation](https://docs.brew.sh/Installation)
 
-```bash
-cp inventories/pluralsight.ini.example inventories/pluralsight.ini
-```
-
-Replace the example hostnames with the lab servers' public DNS names. If
-Pluralsight changes a public IP, both controllers can keep using the same DNS
-name. This inventory uses `cloud_user`, selects the `cloud_servers`, `master`,
-and `workers` groups, and adds a `pluralsight-kubeadm` context to
-`~/.kube/config`. The private inventory is gitignored. Use the SSH identity
-available on the current controller. If you set
-`ansible_ssh_private_key_file`, use a path on that controller and ensure its
-public key is authorized on each guest.
+Use [inventories/pluralsight.ini](inventories/pluralsight.ini) from either
+controller. Each `ansible_host` is the public DNS name assigned by Pluralsight.
+Kubeadm registers fresh nodes as `kubeadm-master`, `kubeadm-worker1`, and
+`kubeadm-worker2`. Both controllers use the same DNS names when public IPs
+change. Ansible connects as `cloud_user` and writes a `pluralsight-kubeadm`
+context to `~/.kube/config`. Use your local SSH agent or SSH config for
+authentication and enter the sudo password at the prompt.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
@@ -387,9 +382,9 @@ kubectl get pods -A
 kubectl config get-contexts
 ```
 
-To switch between macOS and WSL for the same Pluralsight cluster, configure the
-cloud inventory and SSH access on each controller. Once the cluster is running,
-fetch its credentials on each controller. This also refreshes credentials
+To switch between macOS and WSL for the same Pluralsight cluster, use the shared
+inventory and configure SSH access on each controller. Once the cluster is
+running, fetch its credentials on each controller. This also refreshes credentials
 after a rebuild:
 
 ```bash

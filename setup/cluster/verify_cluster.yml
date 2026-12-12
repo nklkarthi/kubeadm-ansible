@@ -93,12 +93,21 @@
       loop: '{{ verified_kubelets.results }}'
       loop_control:
         label: '{{ item.item.metadata.name }}'
-    - name: Require every inventory address to be registered
+    - name: Verify each inventory address and configured Kubernetes node name
       ansible.builtin.assert:
         that:
-          - (hostvars[item].node_ip | default(hostvars[item].ansible_facts.default_ipv4.address)) in ((verified_nodes.stdout
-            | from_json)['items'] | map(attribute='status.addresses') | flatten | selectattr('type', 'equalto',
-            'InternalIP') | map(attribute='address') | list)
+          - registered_node_names | length == 1
+          - hostvars[item].node_name is not defined or hostvars[item].node_name in registered_node_names
+        fail_msg: Kubernetes must register {{ item }} at {{ expected_node_address.address }} with its configured node name.
+      vars:
+        expected_node_address:
+          type: InternalIP
+          address: '{{ hostvars[item].node_ip | default(hostvars[item].ansible_facts.default_ipv4.address) }}'
+        registered_node_names: >-
+          {{ (verified_nodes.stdout | from_json)['items']
+          | selectattr('status.addresses', 'defined')
+          | selectattr('status.addresses', 'contains', expected_node_address)
+          | map(attribute='metadata.name') | list }}
       loop: '{{ groups[cluster_hosts] }}'
     - name: Wait for the selected network provider
       ansible.builtin.command:

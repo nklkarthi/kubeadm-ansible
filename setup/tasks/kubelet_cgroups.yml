@@ -32,7 +32,7 @@
           - --kubeconfig=/etc/kubernetes/admin.conf
           - get
           - --raw
-          - /api/v1/nodes/{{ ansible_facts.hostname }}/proxy/configz
+          - /api/v1/nodes/{{ node_name | default(ansible_facts.hostname) }}/proxy/configz
       delegate_to: '{{ groups[control_plane_hosts][0] }}'
       register: live_kubelet_config
       changed_when: false

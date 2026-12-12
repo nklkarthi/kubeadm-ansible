@@ -26,11 +26,10 @@ Thumbs.db
 # Local cluster administrator credentials
 /artifacts/
 
-# Controller environments and private travel inventory
+# Controller environments
 .venv/
 __pycache__/
 *.pyc
-/inventories/pluralsight.ini
 
 # Pinned controller binaries
 /.tools/

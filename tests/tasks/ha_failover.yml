@@ -76,7 +76,16 @@
       retries: 36
       delay: 5
     - name: Require every control-plane etcd pod to become ready again
-      ansible.builtin.command: kubectl --request-timeout=10s wait pod/etcd-{{ hostvars[item].ansible_facts.hostname }} -n kube-system --for=condition=Ready --timeout=10s
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --request-timeout=10s
+          - wait
+          - pod/etcd-{{ hostvars[item].node_name | default(hostvars[item].ansible_facts.hostname) }}
+          - -n
+          - kube-system
+          - --for=condition=Ready
+          - --timeout=10s
       loop: '{{ groups[control_plane_hosts] }}'
       register: ha_etcd_restored
       changed_when: false
