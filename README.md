@@ -337,7 +337,12 @@ Kubeadm registers fresh nodes as `kubeadm-master`, `kubeadm-worker1`, and
 `kubeadm-worker2`. Both controllers use the same DNS names when public IPs
 change. Ansible connects as `cloud_user` and writes a `pluralsight-kubeadm`
 context to `~/.kube/config`. Use your local SSH agent or SSH config for
-authentication and enter the sudo password at the prompt.
+authentication and enter the sudo password at the prompt. For password-based
+SSH, set `ANSIBLE_PASSWORD` in the controller's environment. Ansible uses it
+for sudo by default. Set `ANSIBLE_BECOME_PASS` if sudo uses a different
+password. Omit the prompt flags for passwords supplied through the environment.
+With neither variable set, use `--ask-pass` for password-based SSH and
+`--ask-become-pass` for sudo.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
