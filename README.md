@@ -485,6 +485,12 @@ kubectl --context pluralsight-kubeadm get --raw \
   '/api/v1/namespaces/otel-demo/services/opensearch:http/proxy/_cluster/health'
 ```
 
+The chatbot at `/chatbot/` replays recorded model responses. Click a **Sample
+question** to start a fresh chat, such as **Show all available products in the
+store.** When a message has no recorded answer, the chatbot points you back to
+the sample questions. This setup uses the demo's bundled recordings.
+[OpenTelemetry Demo agent configuration](https://opentelemetry.io/docs/demo/services/agent/)
+
 When Pluralsight stops the VMs after four hours, start those same servers again.
 Once Kubernetes is ready, reopen the same URL. For replacement servers, run
 cluster bootstrap and the demo playbook again. The demo's default storage is

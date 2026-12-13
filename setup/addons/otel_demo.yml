@@ -8,6 +8,18 @@
   vars:
     otel_demo_public_access: '{{ lab_environment | default("") == "pluralsight" }}'
     otel_demo_public_url: 'http://{{ lab_access_host }}:{{ lab_nodeports.otel_demo }}'
+    otel_demo_replay_values:
+      components:
+        agent:
+          command:
+            - python
+            - -c
+            - '{{ lookup("ansible.builtin.file", repository_root ~ "/setup/files/otel_demo_replay.py") }}'
+          envOverrides:
+            - name: USE_VCR
+              value: 'False'
+            - name: LLM_BASE_URL
+              value: http://replay.invalid/v1
     otel_demo_public_values:
       components:
         frontend-proxy:
@@ -65,15 +77,41 @@
         helm_chart_source: '{{ helm_chart_sources.otel_demo }}'
         helm_require_fresh_chart_upgrade: true
         helm_values: >-
-          {{ (otel_demo_public_values if otel_demo_public_access else {}) |
-          combine(otel_demo_control_plane_values if otel_demo_use_control_plane | default(otel_demo_public_access) | bool
-          else {}, recursive=true) }}
+          {{ otel_demo_replay_values | combine(otel_demo_public_values if otel_demo_public_access else {},
+          otel_demo_control_plane_values if otel_demo_use_control_plane | default(otel_demo_public_access) | bool else {},
+          recursive=true) }}
     - name: Check that the demo frontend answers through its service
       ansible.builtin.command:
         argv: [kubectl, --request-timeout=15s, get, --raw, '/api/v1/namespaces/otel-demo/services/frontend-proxy:tcp-service/proxy/']
       register: otel_demo_frontend
       changed_when: false
       until: otel_demo_frontend.rc == 0
+      retries: 12
+      delay: 5
+    - name: Check that the chatbot agent replays a recorded question
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --request-timeout=20s
+          - -n
+          - otel-demo
+          - exec
+          - deployment/chatbot
+          - --
+          - python
+          - -c
+          - |
+            import requests
+            response = requests.post(
+                "http://agent:8010/prompt",
+                json={"message": "Show all available products in the store.", "history": []},
+                timeout=15,
+            )
+            response.raise_for_status()
+            print(response.json()["response"]["messages"][-1]["content"])
+      register: otel_demo_agent
+      changed_when: false
+      until: otel_demo_agent.rc == 0 and 'Solar System Color Imager' in otel_demo_agent.stdout
       retries: 12
       delay: 5
     - name: Check the public demo URL from this controller
