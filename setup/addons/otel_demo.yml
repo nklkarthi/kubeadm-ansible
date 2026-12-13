@@ -89,7 +89,9 @@
       retries: 12
       delay: 5
       when: otel_demo_public_access
-    - name: Show the verified Pluralsight demo URL
+    - name: Show the Pluralsight storefront and OpenSearch log explorer
       ansible.builtin.debug:
-        msg: '{{ otel_demo_public_url }}/'
+        msg:
+          storefront: '{{ otel_demo_public_url }}/'
+          opensearch_logs: '{{ otel_demo_public_url }}/grafana/explore'
       when: otel_demo_public_access

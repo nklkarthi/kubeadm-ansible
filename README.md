@@ -474,6 +474,17 @@ When the playbook finishes, open the URL it prints in your browser. It uses
 same frontend proxy. The playbook checks the public URL from your controller.
 [Pluralsight public ports](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#common-solutions)
 
+To search demo logs, open the Grafana Explore URL printed by the playbook
+(`/grafana/explore`) and select the **OpenSearch** data source. The chart
+provisions it on every install. The demo disables OpenSearch's security plugin,
+so use the Kubernetes API proxy with your kubeconfig for direct API queries
+from WSL or macOS.
+
+```bash
+kubectl --context pluralsight-kubeadm get --raw \
+  '/api/v1/namespaces/otel-demo/services/opensearch:http/proxy/_cluster/health'
+```
+
 When Pluralsight stops the VMs after four hours, start those same servers again.
 Once Kubernetes is ready, reopen the same URL. For replacement servers, run
 cluster bootstrap and the demo playbook again. The demo's default storage is
