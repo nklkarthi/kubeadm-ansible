@@ -23,16 +23,31 @@
           - min
           - network
       when: ansible_facts.default_ipv4 is not defined
-    - name: Wait for the active container runtime and CNI to be ready
-      ansible.builtin.command: crictl info
-      register: verified_runtime
-      changed_when: false
-      check_mode: false
-      no_log: true
-      until: (verified_runtime.stdout | from_json).status.conditions | selectattr('type', 'in', ['RuntimeReady',
-        'NetworkReady']) | selectattr('status', 'equalto', true) | list | length == 2
-      retries: 6
-      delay: 5
+    - name: Verify container runtime and network readiness on the guest
+      vars:
+        required_runtime_conditions: [RuntimeReady, NetworkReady]
+        ready_runtime_conditions: >-
+          {{ (verified_runtime.stdout | from_json).status.conditions | default([])
+          | selectattr('status', 'equalto', true) | map(attribute='type') | list
+          if verified_runtime.rc | default(1) == 0 and (verified_runtime.stdout | trim).startswith('{')
+          else [] }}
+      block:
+        - name: Wait for the active container runtime and CNI to be ready
+          ansible.builtin.command: crictl info
+          register: verified_runtime
+          changed_when: false
+          check_mode: false
+          no_log: true
+          until: required_runtime_conditions | difference(ready_runtime_conditions) | length == 0
+          retries: 60
+          delay: 5
+      rescue:
+        - name: Report the guest readiness failure
+          ansible.builtin.fail:
+            msg: >-
+              {{ inventory_hostname }} did not become ready for both container runtime and networking.
+              crictl info exit code {{ verified_runtime.rc | default('unavailable') }}.
+              Ready conditions {{ ready_runtime_conditions | join(', ') | default('none', true) }}.
     - name: Require the active runtime to use systemd cgroups
       ansible.builtin.assert:
         that: (verified_runtime.stdout | from_json).config.containerd.runtimes.runc.options.SystemdCgroup |
