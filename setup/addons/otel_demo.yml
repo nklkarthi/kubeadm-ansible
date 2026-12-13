@@ -93,6 +93,48 @@
           {{ otel_demo_replay_values | combine(otel_demo_pluralsight_values if otel_demo_public_access else {},
           otel_demo_control_plane_values if otel_demo_use_control_plane | default(otel_demo_public_access) | bool else {},
           recursive=true) }}
+    - name: Reconcile the Pluralsight APM dashboard defaults
+      when: otel_demo_public_access
+      vars:
+        otel_demo_apm_dashboard: '{{ (otel_demo_apm_configmap.stdout | from_json).data["apm-dashboard.json"] | from_json }}'
+        otel_demo_apm_all_filter:
+          includeAll: true
+          allValue: '.*'
+          current:
+            text: All
+            value: '$__all'
+        otel_demo_apm_updated: '{{ otel_demo_apm_dashboard | combine({"templating": {"list": otel_demo_apm_variables}}, recursive=true) }}'
+      block:
+        - name: Read the provisioned APM dashboard
+          ansible.builtin.command:
+            argv: [kubectl, -n, otel-demo, get, configmap, grafana-dashboard-apm-dashboard, -o, json]
+          register: otel_demo_apm_configmap
+          changed_when: false
+        - name: Initialize the APM dashboard variable list
+          ansible.builtin.set_fact:
+            otel_demo_apm_variables: []
+        - name: Include all environments and namespaces in the APM dashboard defaults
+          ansible.builtin.set_fact:
+            otel_demo_apm_variables: >-
+              {{ otel_demo_apm_variables +
+              [item | combine(otel_demo_apm_all_filter if item.name in ["deployment_environment_name", "service_namespace"] else {})] }}
+          loop: '{{ otel_demo_apm_dashboard.templating.list }}'
+          loop_control:
+            label: '{{ item.name }}'
+        - name: Update the dashboard when its defaults differ
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - -n
+              - otel-demo
+              - patch
+              - configmap
+              - grafana-dashboard-apm-dashboard
+              - --type=merge
+              - --patch
+              - '{{ {"data": {"apm-dashboard.json": otel_demo_apm_updated | to_json}} | to_json }}'
+          when: otel_demo_apm_updated != otel_demo_apm_dashboard
+          changed_when: true
     - name: Check that the demo frontend answers through its service
       ansible.builtin.command:
         argv: [kubectl, --request-timeout=15s, get, --raw, '/api/v1/namespaces/otel-demo/services/frontend-proxy:tcp-service/proxy/']
