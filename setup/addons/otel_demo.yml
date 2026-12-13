@@ -1,0 +1,30 @@
+---
+- name: Deploy and verify the upstream OpenTelemetry Demo
+  hosts: '{{ control_plane_hosts }}[0]'
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../vars/common.yml
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+    HELM_KUBEAPISERVER: '{{ local_kube_api_server }}'
+    HELM_KUBETLS_SERVER_NAME: '{{ local_kube_api_server | ansible.builtin.urlsplit("hostname") | default("", true) }}'
+  tasks:
+    - name: Install the pinned upstream demo chart
+      ansible.builtin.import_tasks: ../tasks/helm_release.yml
+      vars:
+        helm_release_name: otel-demo
+        helm_namespace: otel-demo
+        helm_chart_name: opentelemetry-demo
+        helm_chart_version: '{{ tool_versions.otel_demo_chart }}'
+        helm_chart_source: '{{ helm_chart_sources.otel_demo }}'
+        helm_require_fresh_chart_upgrade: true
+        helm_values: {}
+    - name: Check that the demo frontend answers through its service
+      ansible.builtin.command:
+        argv: [kubectl, get, --raw, /api/v1/namespaces/otel-demo/services/frontend-proxy/proxy/]
+      register: otel_demo_frontend
+      changed_when: false
+      until: otel_demo_frontend.rc == 0
+      retries: 12
+      delay: 5

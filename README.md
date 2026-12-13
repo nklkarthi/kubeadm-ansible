@@ -426,6 +426,7 @@ on a later bootstrap run with `-e verify_network=true`.
 | `setup/addons/prometheus_stack_simple.yml` | Monitoring through an Argo CD Application |
 | `setup/addons/istio_install.yml` | Istio and its ingress gateway |
 | `setup/addons/bookinfo_deploy.yml` | Matching Bookinfo sample |
+| `setup/addons/otel_demo.yml` | OpenTelemetry Demo storefront, load generator, and telemetry backends |
 | `setup/addons/istio_addons.yml` | Matching demonstration dashboards |
 | `setup/addons/certification_addons.yml` | Opt-in metrics-server and kube-bench |
 | `setup/addons/loadbalancer.yml` | LoadBalancer practice with an explicitly reserved LAN pool and an external HTTP check |
@@ -450,6 +451,39 @@ context and authenticates the Argo CD CLI against the current installation.
 Rancher requires an
 explicit `rancher_host` and `bootstrap_password`; use Ansible Vault for secrets.
 Gitea upgrades require a database backup and `allow_gitea_upgrade=true`.
+
+### OpenTelemetry Demo on Pluralsight
+
+With the cluster running, have Helm and kubectl on the controller and allow
+6 GB of free memory for the demo across the schedulable workers. Run the
+playbook with the same SSH and sudo credentials used for bootstrap. It
+installs the pinned upstream chart in the `otel-demo` namespace, waits for
+the workloads, and checks the frontend service. [Upstream deployment guide](https://opentelemetry.io/docs/demo/kubernetes-deployment/)
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/addons/otel_demo.yml
+```
+
+On the Mac or WSL controller with the `pluralsight-kubeadm` context, keep this
+command running while using the demo:
+
+```bash
+kubectl --context pluralsight-kubeadm -n otel-demo port-forward svc/frontend-proxy 8080:8080
+```
+
+Open the storefront at [http://localhost:8080](http://localhost:8080). The same
+forward provides `/grafana/`, `/jaeger/ui/`, `/loadgen/`, and `/feature/`.
+
+When Pluralsight stops the VMs after four hours, start those same servers again.
+Once Kubernetes is ready, rerun the port-forward. For replacement servers, run
+cluster bootstrap and the demo playbook again. The demo's default storage is
+ephemeral, so telemetry and application state can be lost if pods are recreated.
+[Pluralsight Cloud Servers lifecycle](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#cloud-server-timeout-and-expiration)
+
+The upstream chart requires a fresh release for chart-version changes. Uninstall
+the old `otel-demo` release before installing another version.
+
+### Service access
 
 NodePorts are allocated centrally in `setup/vars/common.yml`. Istio uses 30088
 for HTTP and 30444 for HTTPS; Argo CD uses 30080 and 30443. The two monitoring

@@ -45,6 +45,7 @@ tool_versions:
   metallb: v0.16.2
   kyverno_chart: 3.9.2
   otel_chart: 0.178.2
+  otel_demo_chart: 0.43.1
   otel_collector: 0.163.2
   otel_telemetrygen: v0.165.0
   gateway_api: v1.6.3
@@ -119,6 +120,9 @@ helm_chart_sources:
   otel:
     url: https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-collector-0.178.2/opentelemetry-collector-0.178.2.tgz
     checksum: sha256:4c9732611ab301e1d5532f62fa0c715c2c89765ee74f88ec1825601b3f172324
+  otel_demo:
+    url: https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-demo-0.43.1/opentelemetry-demo-0.43.1.tgz
+    checksum: sha256:6a13f88093fa434b284cd51e0b5d07111a3240ec965959768d5ae0659df9623f
   kyverno:
     url: https://kyverno.github.io/kyverno/kyverno-3.9.2.tgz
     checksum: sha256:f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e

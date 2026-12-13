@@ -48,6 +48,15 @@
   register: selected_helm_release
   changed_when: false
   check_mode: false
+- name: Require the installed chart version for releases that need a clean upgrade
+  ansible.builtin.assert:
+    that: (selected_helm_release.stdout | from_json)[0].chart == helm_chart_name ~ '-' ~ helm_chart_version
+    fail_msg: >-
+      Release {{ helm_release_name }} in namespace {{ helm_namespace }} requires a fresh installation
+      to change its chart version. Uninstall the old release before installing {{ helm_chart_version }}.
+  when:
+    - helm_require_fresh_chart_upgrade | default(false) | bool
+    - selected_helm_release.stdout | from_json | length > 0
 - name: Read the installed Helm overrides
   ansible.builtin.command:
     argv:
