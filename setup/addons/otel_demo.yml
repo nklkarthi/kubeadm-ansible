@@ -20,6 +20,36 @@
               value: '{{ otel_demo_public_url }}/otlp-http/v1/traces'
             - name: PUBLIC_OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
               value: '{{ otel_demo_public_url }}/otlp-http/v1/logs'
+    otel_demo_control_plane_placement:
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ''
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+    otel_demo_control_plane_values:
+      components:
+        chatbot:
+          schedulingRules: '{{ otel_demo_control_plane_placement }}'
+        frontend:
+          schedulingRules: '{{ otel_demo_control_plane_placement }}'
+      grafana:
+        nodeSelector: '{{ otel_demo_control_plane_placement.nodeSelector }}'
+        tolerations: '{{ otel_demo_control_plane_placement.tolerations }}'
+        deploymentStrategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 0
+            maxUnavailable: 1
+        startupProbe:
+          httpGet:
+            path: /api/health
+            port: grafana
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 36
+      prometheus:
+        server: '{{ otel_demo_control_plane_placement }}'
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
     HELM_KUBEAPISERVER: '{{ local_kube_api_server }}'
@@ -34,10 +64,13 @@
         helm_chart_version: '{{ tool_versions.otel_demo_chart }}'
         helm_chart_source: '{{ helm_chart_sources.otel_demo }}'
         helm_require_fresh_chart_upgrade: true
-        helm_values: '{{ otel_demo_public_values if otel_demo_public_access else {} }}'
+        helm_values: >-
+          {{ (otel_demo_public_values if otel_demo_public_access else {}) |
+          combine(otel_demo_control_plane_values if otel_demo_use_control_plane | default(otel_demo_public_access) | bool
+          else {}, recursive=true) }}
     - name: Check that the demo frontend answers through its service
       ansible.builtin.command:
-        argv: [kubectl, get, --raw, /api/v1/namespaces/otel-demo/services/frontend-proxy/proxy/]
+        argv: [kubectl, --request-timeout=15s, get, --raw, '/api/v1/namespaces/otel-demo/services/frontend-proxy:tcp-service/proxy/']
       register: otel_demo_frontend
       changed_when: false
       until: otel_demo_frontend.rc == 0

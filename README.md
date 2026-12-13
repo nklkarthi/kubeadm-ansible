@@ -455,8 +455,12 @@ Gitea upgrades require a database backup and `allow_gitea_upgrade=true`.
 ### OpenTelemetry Demo on Pluralsight
 
 With the cluster running, have Helm and kubectl on the controller and allow
-6 GB of free memory for the demo across the schedulable workers. Run the
-playbook with the same SSH and sudo credentials used for bootstrap. It
+at least 6 GB of free memory for the demo across its eligible nodes. On the
+three-node Pluralsight lab, the playbook places the storefront frontend, chatbot,
+Grafana, and Prometheus on the control plane using workload-specific tolerations.
+On a larger Pluralsight cluster, set `-e otel_demo_use_control_plane=false` to
+leave their placement to the worker scheduler. Use the same SSH and sudo
+credentials as bootstrap. The playbook
 installs the pinned upstream chart in the `otel-demo` namespace, waits for
 the workloads, and checks the frontend service. [Upstream deployment guide](https://opentelemetry.io/docs/demo/kubernetes-deployment/)
 
