@@ -5,6 +5,21 @@
   gather_facts: false
   vars_files:
     - ../vars/common.yml
+  vars:
+    otel_demo_public_access: '{{ lab_environment | default("") == "pluralsight" }}'
+    otel_demo_public_url: 'http://{{ lab_access_host }}:{{ lab_nodeports.otel_demo }}'
+    otel_demo_public_values:
+      components:
+        frontend-proxy:
+          service:
+            type: NodePort
+            nodePort: '{{ lab_nodeports.otel_demo }}'
+        frontend:
+          envOverrides:
+            - name: PUBLIC_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: '{{ otel_demo_public_url }}/otlp-http/v1/traces'
+            - name: PUBLIC_OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: '{{ otel_demo_public_url }}/otlp-http/v1/logs'
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
     HELM_KUBEAPISERVER: '{{ local_kube_api_server }}'
@@ -19,7 +34,7 @@
         helm_chart_version: '{{ tool_versions.otel_demo_chart }}'
         helm_chart_source: '{{ helm_chart_sources.otel_demo }}'
         helm_require_fresh_chart_upgrade: true
-        helm_values: {}
+        helm_values: '{{ otel_demo_public_values if otel_demo_public_access else {} }}'
     - name: Check that the demo frontend answers through its service
       ansible.builtin.command:
         argv: [kubectl, get, --raw, /api/v1/namespaces/otel-demo/services/frontend-proxy/proxy/]
@@ -28,3 +43,20 @@
       until: otel_demo_frontend.rc == 0
       retries: 12
       delay: 5
+    - name: Check the public demo URL from this controller
+      ansible.builtin.uri:
+        url: '{{ otel_demo_public_url }}/'
+        use_proxy: false
+        status_code: 200
+        timeout: 10
+      delegate_to: localhost
+      become: false
+      register: otel_demo_public_probe
+      until: otel_demo_public_probe.status | default(0) == 200
+      retries: 12
+      delay: 5
+      when: otel_demo_public_access
+    - name: Show the verified Pluralsight demo URL
+      ansible.builtin.debug:
+        msg: '{{ otel_demo_public_url }}/'
+      when: otel_demo_public_access

@@ -464,18 +464,14 @@ the workloads, and checks the frontend service. [Upstream deployment guide](http
 ansible-playbook -i inventories/pluralsight.ini setup/addons/otel_demo.yml
 ```
 
-On the Mac or WSL controller with the `pluralsight-kubeadm` context, keep this
-command running while using the demo:
-
-```bash
-kubectl --context pluralsight-kubeadm -n otel-demo port-forward svc/frontend-proxy 8080:8080
-```
-
-Open the storefront at [http://localhost:8080](http://localhost:8080). The same
-forward provides `/grafana/`, `/jaeger/ui/`, `/loadgen/`, and `/feature/`.
+When the playbook finishes, open the URL it prints in your browser. It uses
+`http://<control-plane-hostname>:30085/`. The storefront, `/grafana/`,
+`/jaeger/ui/`, `/loadgen/`, `/feature/`, and browser telemetry all use the
+same frontend proxy. The playbook checks the public URL from your controller.
+[Pluralsight public ports](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#common-solutions)
 
 When Pluralsight stops the VMs after four hours, start those same servers again.
-Once Kubernetes is ready, rerun the port-forward. For replacement servers, run
+Once Kubernetes is ready, reopen the same URL. For replacement servers, run
 cluster bootstrap and the demo playbook again. The demo's default storage is
 ephemeral, so telemetry and application state can be lost if pods are recreated.
 [Pluralsight Cloud Servers lifecycle](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#cloud-server-timeout-and-expiration)

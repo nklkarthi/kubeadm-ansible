@@ -71,6 +71,7 @@ lab_nodeports:
   rancher_http: 30082
   rancher_https: 30083
   prometheus: 30084
+  otel_demo: 30085
   grafana: 30086
   istio_http: 30088
   istio_https: 30444
