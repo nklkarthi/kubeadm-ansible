@@ -97,31 +97,82 @@
       when: otel_demo_public_access
       vars:
         otel_demo_apm_dashboard: '{{ (otel_demo_apm_configmap.stdout | from_json).data["apm-dashboard.json"] | from_json }}'
-        otel_demo_apm_all_filter:
-          includeAll: true
-          allValue: '.*'
-          current:
-            text: All
-            value: '$__all'
-        otel_demo_apm_updated: '{{ otel_demo_apm_dashboard | combine({"templating": {"list": otel_demo_apm_variables}}, recursive=true) }}'
+        otel_demo_apm_filter_defaults:
+          deployment_environment_name:
+            includeAll: true
+            allValue: '.*'
+            current:
+              text: All
+              value: '$__all'
+          service_namespace:
+            includeAll: false
+            current:
+              text: opentelemetry-demo
+              value: opentelemetry-demo
+        otel_demo_apm_panel_updates:
+          26:
+            title: Application logs
+            description: Logs for the selected service and namespace.
+            type: logs
+            options:
+              showTime: true
+              wrapLogMessage: true
+            transformations: []
+            targets:
+              - refId: B
+                datasource:
+                  type: grafana-opensearch-datasource
+                  uid: '${opensearch_datasource}'
+                queryType: lucene
+                luceneQueryType: Logs
+                query: 'resource.service.name.keyword:"$service_name" AND resource.service.namespace.keyword:"$service_namespace"'
+                timeField: observedTimestamp
+                bucketAggs:
+                  - id: '2'
+                    type: date_histogram
+                    field: observedTimestamp
+                    settings:
+                      interval: auto
+                metrics:
+                  - id: '1'
+                    type: logs
+          30:
+            title: Trace search
+            description: Open the selected service and time range in Jaeger's trace search.
+            type: text
+            datasource: null
+            targets: []
+            transformations: []
+            options:
+              mode: markdown
+              content: >-
+                [Search traces for ${service_name} in Jaeger](/jaeger/ui/search?service=${service_name:percentencode}&lookback=custom&start=${__from}000&end=${__to}000)
+        otel_demo_apm_updated: >-
+          {{ otel_demo_apm_dashboard | combine({"templating": {"list": otel_demo_apm_variables},
+          "panels": otel_demo_apm_panels}, recursive=true) }}
       block:
         - name: Read the provisioned APM dashboard
           ansible.builtin.command:
             argv: [kubectl, -n, otel-demo, get, configmap, grafana-dashboard-apm-dashboard, -o, json]
           register: otel_demo_apm_configmap
           changed_when: false
-        - name: Initialize the APM dashboard variable list
+        - name: Initialize the APM dashboard variable and panel lists
           ansible.builtin.set_fact:
             otel_demo_apm_variables: []
-        - name: Include all environments and namespaces in the APM dashboard defaults
+            otel_demo_apm_panels: []
+        - name: Set the APM dashboard's environment and namespace defaults
           ansible.builtin.set_fact:
-            otel_demo_apm_variables: >-
-              {{ otel_demo_apm_variables +
-              [item | combine(otel_demo_apm_all_filter if item.name in ["deployment_environment_name", "service_namespace"] else {})] }}
+            otel_demo_apm_variables: '{{ otel_demo_apm_variables + [item | combine(otel_demo_apm_filter_defaults.get(item.name, {}))] }}'
           loop: '{{ otel_demo_apm_dashboard.templating.list }}'
           loop_control:
             label: '{{ item.name }}'
-        - name: Update the dashboard when its defaults differ
+        - name: Update the logs and trace search panels
+          ansible.builtin.set_fact:
+            otel_demo_apm_panels: '{{ otel_demo_apm_panels + [item | combine(otel_demo_apm_panel_updates.get(item.id, {}))] }}'
+          loop: '{{ otel_demo_apm_dashboard.panels }}'
+          loop_control:
+            label: '{{ item.title or item.id }}'
+        - name: Update the dashboard when its settings differ
           ansible.builtin.command:
             argv:
               - kubectl
