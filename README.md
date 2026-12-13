@@ -388,13 +388,19 @@ kubectl config get-contexts
 ```
 
 To switch between macOS and WSL for the same Pluralsight cluster, use the shared
-inventory and configure SSH access on each controller. Once the cluster is
-running, fetch its credentials on each controller. This also refreshes credentials
-after a rebuild:
+inventory and configure SSH access on each controller. Run cluster bootstrap
+from one controller at a time. Once the cluster is running, either controller
+can fetch its credentials and use `kubectl`. The fetch playbook selects the
+local context and verifies that it can list nodes:
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml --ask-become-pass
 ```
+
+When a replacement Pluralsight server reuses a DNS name, compare its new SSH
+fingerprint with the fingerprint from the Pluralsight web terminal. On each
+controller that has the old key, run `ssh-keygen -R HOSTNAME` and reconnect to
+enroll the verified key. Then rerun the fetch playbook.
 
 Set `local_kube_context` to keep additional labs under distinct names.
 `local_kubeconfig` is optional for workflows that need a custom destination.
