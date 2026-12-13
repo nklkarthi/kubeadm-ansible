@@ -20,7 +20,7 @@
               value: 'False'
             - name: LLM_BASE_URL
               value: http://replay.invalid/v1
-    otel_demo_public_values:
+    otel_demo_pluralsight_values:
       components:
         frontend-proxy:
           service:
@@ -32,6 +32,19 @@
               value: '{{ otel_demo_public_url }}/otlp-http/v1/traces'
             - name: PUBLIC_OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
               value: '{{ otel_demo_public_url }}/otlp-http/v1/logs'
+      opentelemetry-collector:
+        resources:
+          requests:
+            memory: 240Mi
+        startupProbe:
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 18
+        livenessProbe:
+          timeoutSeconds: 5
+          failureThreshold: 6
+        readinessProbe:
+          timeoutSeconds: 5
     otel_demo_control_plane_placement:
       nodeSelector:
         node-role.kubernetes.io/control-plane: ''
@@ -77,7 +90,7 @@
         helm_chart_source: '{{ helm_chart_sources.otel_demo }}'
         helm_require_fresh_chart_upgrade: true
         helm_values: >-
-          {{ otel_demo_replay_values | combine(otel_demo_public_values if otel_demo_public_access else {},
+          {{ otel_demo_replay_values | combine(otel_demo_pluralsight_values if otel_demo_public_access else {},
           otel_demo_control_plane_values if otel_demo_use_control_plane | default(otel_demo_public_access) | bool else {},
           recursive=true) }}
     - name: Check that the demo frontend answers through its service
