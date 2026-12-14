@@ -31,9 +31,9 @@
       ansible.builtin.git:
         repo: https://github.com/Bash-it/bash-it.git
         dest: '{{ bash_it_dir }}'
-        version: '{{ bash_it_version | default(tool_versions.bash_it) }}'
+        version: '{{ bash_it_version | default(tool_versions.bash_it, true) }}'
         update: true
-        depth: 1
+        depth: '{{ 1 if bash_it_shallow.rc != 0 else omit }}'
         single_branch: true
       become_user: '{{ bash_it_user }}'
       become: true
@@ -105,6 +105,69 @@
         path: /home/{{ bash_it_user }}/.bashrc
         regexp: ^export BASH_IT_THEME=
         line: export BASH_IT_THEME="powerline"
+      become_user: '{{ bash_it_user }}'
+      become: true
+    - name: Enable Bash-it aliases for Git and development tools
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -c
+          - source "$BASH_IT/bash_it.sh" && bash-it enable aliases "$@"
+          - bash-it
+          - git
+          - ansible
+          - docker
+          - kubectl
+          - terraform
+          - node
+          - npm
+          - yarn
+      environment:
+        BASH_IT: '{{ bash_it_dir }}'
+      register: bash_it_aliases
+      changed_when: "'enabled with priority' in bash_it_aliases.stdout"
+      failed_when: "'sorry,' in bash_it_aliases.stdout or 'oops!' in bash_it_aliases.stdout"
+      become_user: '{{ bash_it_user }}'
+      become: true
+    - name: Enable Bash-it plugins for Git and development tools
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -c
+          - source "$BASH_IT/bash_it.sh" && bash-it enable plugins "$@"
+          - bash-it
+          - git
+          - docker
+          - python
+          - node
+      environment:
+        BASH_IT: '{{ bash_it_dir }}'
+      register: bash_it_plugins
+      changed_when: "'enabled with priority' in bash_it_plugins.stdout"
+      failed_when: "'sorry,' in bash_it_plugins.stdout or 'oops!' in bash_it_plugins.stdout"
+      become_user: '{{ bash_it_user }}'
+      become: true
+    - name: Enable Bash-it completions for Git and development tools
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -c
+          - source "$BASH_IT/bash_it.sh" && bash-it enable completion "$@"
+          - bash-it
+          - git
+          - docker
+          - kubectl
+          - helm
+          - terraform
+          - pip
+          - pip3
+          - npm
+          - yarn
+      environment:
+        BASH_IT: '{{ bash_it_dir }}'
+      register: bash_it_completions
+      changed_when: "'enabled with priority' in bash_it_completions.stdout"
+      failed_when: "'sorry,' in bash_it_completions.stdout or 'oops!' in bash_it_completions.stdout"
       become_user: '{{ bash_it_user }}'
       become: true
   vars_files:
