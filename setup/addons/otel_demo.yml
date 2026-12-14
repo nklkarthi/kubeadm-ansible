@@ -26,6 +26,10 @@
           service:
             type: NodePort
             nodePort: '{{ lab_nodeports.otel_demo }}'
+        load-generator:
+          resources:
+            requests:
+              memory: 512Mi
         frontend:
           envOverrides:
             - name: PUBLIC_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
