@@ -1,5 +1,14 @@
 ---
 - name: Exercise an isolated self-service API backed by a composition
+  vars:
+    platform_request:
+      apiVersion: '{{ test_namespace }}.lab.example/v1alpha1'
+      kind: PracticeApp
+      metadata: {name: requested-app, namespace: '{{ test_namespace }}'}
+      spec:
+        message: self-service-request-fulfilled
+        crossplane:
+          compositionRef: {name: '{{ test_namespace }}'}
   block:
     - name: Define a namespaced platform API and its minimal permissions
       ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
@@ -54,6 +63,7 @@
                             properties:
                               message:
                                 type: string
+                                minLength: 1
     - name: Require the platform API to become established
       ansible.builtin.command: kubectl wait compositeresourcedefinition/practiceapps.{{ test_namespace }}.lab.example --for=condition=Established --timeout=120s
       changed_when: false
@@ -93,20 +103,29 @@
                           toFieldPath: data.message
                       readinessChecks:
                         - type: None
+    - name: Require the platform API to reject an empty message
+      ansible.builtin.command:
+        argv: [kubectl, create, --dry-run=server, --validate=false, -f, '-']
+        stdin: |
+          apiVersion: {{ test_namespace }}.lab.example/v1alpha1
+          kind: PracticeApp
+          metadata: {name: invalid, namespace: {{ test_namespace }}}
+          spec: {message: ""}
+      register: invalid_request
+      changed_when: false
+      failed_when: >-
+        invalid_request.rc == 0 or 'is invalid: spec.message:' not in invalid_request.stderr
     - name: Submit an application request through the new platform API
+      when: ci_tool | default('') != 'delivery'
       ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
       vars:
-        manifest_definition:
-          apiVersion: '{{ test_namespace }}.lab.example/v1alpha1'
-          kind: PracticeApp
-          metadata:
-            name: requested-app
-            namespace: '{{ test_namespace }}'
-          spec:
-            message: self-service-request-fulfilled
-            crossplane:
-              compositionRef:
-                name: '{{ test_namespace }}'
+        manifest_definition: '{{ platform_request }}'
+    - name: Deliver the application through a scanned Tekton pipeline
+      ansible.builtin.include_tasks: delivery.yml
+      loop: [blocked, accepted]
+      loop_control:
+        loop_var: release_case
+      when: ci_tool | default('') == 'delivery'
     - name: Verify the composition fulfilled the request
       ansible.builtin.command: kubectl get configmap/platform-request -n {{ test_namespace }} -o jsonpath={.data.message}
       register: crossplane_request
@@ -117,6 +136,13 @@
     - name: Require the composite resource to report readiness
       ansible.builtin.command: kubectl wait practiceapps.{{ test_namespace }}.lab.example/requested-app -n {{ test_namespace }} --for=condition=Ready --timeout=180s
       changed_when: false
+    - name: Change the request through the platform API
+      ansible.builtin.command:
+        argv: [kubectl, patch, 'practiceapps.{{ test_namespace }}.lab.example/requested-app', -n, '{{ test_namespace }}', --type=merge, -p, '{"spec":{"message":"updated"}}']
+      changed_when: true
+    - name: Verify the operator reconciles the new desired state
+      ansible.builtin.command: kubectl wait configmap/platform-request -n {{ test_namespace }} --for=jsonpath={.data.message}=updated --timeout=120s
+      changed_when: false
     - name: Verify the controller-side Crossplane client can read the server version
       ansible.builtin.command:
         argv: ['{{ crossplane_binary | default("crossplane") }}', version]
@@ -126,7 +152,10 @@
         KUBECONFIG: '{{ controller_kubeconfig | default(repository_root ~ "/artifacts/kubeconfig") }}'
       register: crossplane_client_server
       changed_when: false
-      failed_when: crossplane_client_server.rc != 0 or tool_versions.crossplane not in crossplane_client_server.stdout or (tool_versions.crossplane_cli | regex_replace('^v', '')) not in crossplane_client_server.stdout
+      failed_when: >-
+        crossplane_client_server.rc != 0 or
+        ('Server Version: v' ~ tool_versions.crossplane) not in crossplane_client_server.stdout_lines or
+        crossplane_client_server.stdout is not search('(?m)^Client Version: ' ~ (tool_versions.crossplane_cli | regex_escape) ~ '\.[0-9]+$')
   always:
     - name: Remove the test composite and its managed resource before its API
       ansible.builtin.command: kubectl delete practiceapps.{{ test_namespace }}.lab.example requested-app -n {{ test_namespace }} --ignore-not-found --wait=true --timeout=120s
@@ -141,4 +170,4 @@
       changed_when: true
 - name: Record the verified self-service API behavior
   ansible.builtin.set_fact:
-    certification_completed_checks: '{{ certification_completed_checks | default([]) + ["a namespaced platform API validates application requests", "a composition function transforms the request into a native Kubernetes resource", "the platform request reports readiness after fulfillment", "the controller-side Crossplane client reads its server version"] }}'
+    certification_completed_checks: '{{ certification_completed_checks | default([]) + ["a namespaced platform API rejects an empty message", "a composition function transforms the request into a native Kubernetes resource", "the request reports readiness and updates its ConfigMap after a change", "the controller-side Crossplane client reads its server version"] }}'

@@ -1,0 +1,134 @@
+---
+- name: Give the release task permission to submit requests and pods only in this exercise
+  ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
+  when: release_case == 'blocked'
+  vars:
+    manifest_definition:
+      apiVersion: v1
+      kind: List
+      items:
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata: {name: release, namespace: '{{ test_namespace }}'}
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: release, namespace: '{{ test_namespace }}'}
+          rules:
+            - apiGroups: ['{{ test_namespace }}.lab.example']
+              resources: [practiceapps]
+              verbs: [create]
+            - apiGroups: ['']
+              resources: [pods]
+              verbs: [create]
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata: {name: release, namespace: '{{ test_namespace }}'}
+          subjects: [{kind: ServiceAccount, name: release, namespace: '{{ test_namespace }}'}]
+          roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: release}
+
+- name: Scan the exact workload before submitting the request and starting the pod
+  ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
+  vars:
+    manifest_definition:
+      apiVersion: v1
+      kind: List
+      items:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: '{{ release_case }}', namespace: '{{ test_namespace }}'}
+          immutable: true
+          data:
+            request.yaml: '{{ platform_request | to_nice_yaml }}'
+            pod.yaml: |
+              apiVersion: v1
+              kind: Pod
+              metadata: {name: consumer}
+              spec:
+                automountServiceAccountToken: false
+                restartPolicy: Never
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 65532
+                  seccompProfile: {type: RuntimeDefault}
+                containers:
+                  - name: consumer
+                    image: docker.io/library/busybox:1.37.0
+                    command: [sh, -c, 'echo "$MESSAGE"']
+                    env:
+                      - name: MESSAGE
+                        valueFrom:
+                          configMapKeyRef: {name: platform-request, key: message}
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities: {drop: [ALL]}
+                      readOnlyRootFilesystem: {{ (release_case == 'accepted') | lower }}
+                    resources:
+                      requests: {cpu: 5m, memory: 4Mi}
+                      limits: {cpu: 100m, memory: 32Mi}
+        - apiVersion: tekton.dev/v1
+          kind: PipelineRun
+          metadata: {name: '{{ release_case }}', namespace: '{{ test_namespace }}'}
+          spec:
+            timeouts: {pipeline: 4m}
+            taskRunTemplate: {serviceAccountName: release}
+            pipelineSpec:
+              tasks:
+                - name: release
+                  taskSpec:
+                    volumes:
+                      - name: bundle
+                        configMap: {name: '{{ release_case }}'}
+                    stepTemplate:
+                      volumeMounts: [{name: bundle, mountPath: /bundle, readOnly: true}]
+                      computeResources:
+                        requests: {cpu: 25m, memory: 32Mi}
+                        limits: {cpu: 500m, memory: 160Mi}
+                    steps:
+                      - name: scan
+                        image: ghcr.io/stackrox/kube-linter:v0.8.3@sha256:f2bfce7879206d32f69ab6572c376f916643f54ca291ac38cf7d01ef591ff3f9
+                        command: [/kube-linter]
+                        args: [lint, --fail-if-no-objects-found, --do-not-auto-add-defaults, --include, no-read-only-root-fs, /bundle/pod.yaml]
+                      - name: provision
+                        image: registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc
+                        command: [/bin/kubectl]
+                        args: [create, -n, '{{ test_namespace }}', -f, /bundle/request.yaml, -f, /bundle/pod.yaml]
+
+- name: Wait for the release decision
+  ansible.builtin.command: kubectl wait pipelinerun/{{ release_case }} -n {{ test_namespace }} --for=jsonpath={.status.completionTime} --timeout=260s
+  changed_when: false
+
+- name: Require the expected pipeline outcome
+  ansible.builtin.command:
+    argv: [kubectl, get, 'pipelinerun/{{ release_case }}', -n, '{{ test_namespace }}', -o, 'jsonpath={.status.conditions[?(@.type=="Succeeded")].status}']
+  changed_when: false
+  register: release_status
+  failed_when: release_status.rc != 0 or release_status.stdout != ('True' if release_case == 'accepted' else 'False')
+
+- name: Verify a policy failure prevents provisioning
+  when: release_case == 'blocked'
+  block:
+    - name: Confirm the scanner identified the writable filesystem
+      ansible.builtin.command: kubectl logs -n {{ test_namespace }} -l tekton.dev/pipelineRun=blocked -c step-scan --tail=-1
+      register: scan_result
+      changed_when: false
+      failed_when: scan_result.rc != 0 or 'no-read-only-root-fs' not in scan_result.stdout
+    - name: Check neither the request nor the consumer exists
+      ansible.builtin.command: kubectl get practiceapps.{{ test_namespace }}.lab.example/requested-app pod/consumer -n {{ test_namespace }} --ignore-not-found -o name
+      register: blocked_objects
+      changed_when: false
+      failed_when: blocked_objects.rc != 0 or blocked_objects.stdout != ''
+
+- name: Verify delivery with the read-only filesystem
+  when: release_case == 'accepted'
+  block:
+    - name: Wait for the consumer to use the provisioned configuration
+      ansible.builtin.command: kubectl wait pod/consumer -n {{ test_namespace }} --for=jsonpath={.status.phase}=Succeeded --timeout=180s
+      changed_when: false
+    - name: Require the value supplied through Crossplane
+      ansible.builtin.command: kubectl logs pod/consumer -n {{ test_namespace }}
+      register: consumer_output
+      changed_when: false
+      failed_when: consumer_output.rc != 0 or consumer_output.stdout != 'self-service-request-fulfilled'
+    - name: Record the release checks
+      ansible.builtin.set_fact:
+        certification_completed_checks: '{{ certification_completed_checks | default([]) + ["Tekton blocked the noncompliant release and delivered the corrected workload with Crossplane configuration"] }}'

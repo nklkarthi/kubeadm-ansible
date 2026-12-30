@@ -20,6 +20,7 @@
       traefik: storage_routes
       backstage: cba
       crossplane: crossplane
+      delivery: crossplane
       monitoring: pca
       otel: otca
       opencost: opencost
