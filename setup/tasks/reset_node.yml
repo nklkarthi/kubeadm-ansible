@@ -32,17 +32,6 @@
   ansible.builtin.set_fact:
     reset_switch_minor: "{{ reset_allow_minor_switch | default(false) | bool and 'kubeadm' in ansible_facts.packages and not (ansible_facts.packages.kubeadm[0].version
       is match('^' ~ (k8s_version | default(tool_versions.kubernetes_minor) | regex_replace('^v', '') | regex_escape) ~ '\\.')) }}"
-- name: Release package holds before a fresh minor installation
-  ansible.builtin.dpkg_selections:
-    name: "{{ item }}"
-    selection: install
-  loop:
-    - kubeadm
-    - kubelet
-    - kubectl
-  when:
-    - reset_switch_minor | bool
-    - item in ansible_facts.packages
 - name: Remove only old Kubernetes binaries before rebuilding another minor
   ansible.builtin.apt:
     name:
@@ -51,6 +40,7 @@
       - kubectl
     state: absent
     allow_change_held_packages: true
+    lock_timeout: 600
   when: reset_switch_minor | bool
 - name: Optionally prune unused CRI images
   ansible.builtin.command:
