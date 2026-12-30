@@ -450,7 +450,7 @@ Keep the same cluster between four-hour sessions.
 
 The [full CNPE profile](../profiles/certifications/cnpe.yml) includes the
 supply-chain clients, Buildah on the first worker and API audit logging.
-The selective cloud installer manages add-ons only. To configure the audit
+The selective cloud installer manages add-ons and controller clients. To configure the audit
 policy separately on the home cluster, run
 
 ```bash
@@ -581,9 +581,10 @@ ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.y
 #### Connect to the same lab from macOS
 
 Start the same three servers if they have stopped. In the Mac checkout on
-`main`, run `git pull --ff-only`. Use Homebrew to install any missing clients.
-For Kubernetes access alone you need `ansible` and `kubernetes-cli`. Add
-`crossplane` for the delivery exercise and `argocd` for Argo CD access.
+`main`, run `git pull --ff-only`. Check that Homebrew is on your `PATH`.
+For Kubernetes access alone you need `ansible` and `kubernetes-cli`.
+The [client access playbook](certifications.md#choose-the-command-for-your-situation)
+prepares the clients for the tools you already installed.
 
 Verify the [SSH host keys](../README.md#pluralsight-ssh-host-keys) on the Mac.
 Use the [Pluralsight credentials](../README.md#pluralsight-lab) in this shell.
@@ -614,6 +615,13 @@ The rule permits one controller public IP at a time. Run
 `unset ANSIBLE_PASS ANSIBLE_BECOME_PASS` when finished.
 
 #### Check an existing cluster that stops responding
+
+If the error says `no such host`, first check the lab server state and DNS.
+Compare the name from your usual resolver with a public DNS answer. For example,
+use `nslookup 737f3fac481c.mylabserver.com` and
+`nslookup 737f3fac481c.mylabserver.com 1.1.1.1` where available.
+A stale negative response can persist after a restart. Retry the resume command
+when the normal lookup succeeds. Keep the DNS name and CA in kubeconfig.
 
 Check SSH first, then test the API on the master and from your controller.
 
@@ -646,8 +654,9 @@ ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml \
   -e '{"cnpe_components":["tekton"]}'
 ```
 
-The installer resolves dependencies. Use the linked exercises in order within
-a group. Run its test after each install.
+The installer resolves dependencies, prepares [matching clients](certifications.md#controller-clients)
+and verifies access after installation. Use the linked exercises in order
+within a group. Run its test after each install.
 
 | Group | Install sequence | What to verify |
 | --- | --- | --- |
@@ -708,9 +717,9 @@ ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_
 ansible-playbook -i inventories/pluralsight.ini tests/gitops.yml -e gitops_tool=argocd
 ```
 
-The test uses Kubernetes credentials. To use the Argo CD CLI as well,
-install the matching `argocd` client and refresh its login while the server
-still has the initial admin Secret.
+The test uses Kubernetes credentials. Installation also initializes the Argo CD CLI.
+To refresh the login on another controller while the server still has the
+initial admin Secret, run
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/hosts/client_access.yml \
@@ -745,17 +754,15 @@ ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=tekton
 ```
 
 **Argo Workflows** passes the first task's output to the second as an input
-artifact. The test uses the Argo CLI to check the execution graph. Install
-the CLI with `brew install argo` if `argo version --short` is unavailable.
+artifact. The test uses the Argo CLI to check the execution graph.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_components":["workflows"]}'
 ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=workflows
 ```
 
-For a Workflows-only UI login, run the following command after installation
-or when the token expires. It refreshes the active access files for this
-selection. Copy the complete `workflows.authorization` value from the private
+To renew the Workflows UI login, run the following command when the token
+expires. It refreshes the active access files for this selection. Copy the complete `workflows.authorization` value from the private
 `artifacts/access/credentials.yml` into the [Workflows UI](#open-the-selected-services).
 Choose the `argo` namespace.
 
@@ -775,9 +782,8 @@ ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=events
 #### Test Argo Rollouts independently
 
 Use a ready cluster. This exercise needs the Rollouts controller and CLI.
-It runs without a service mesh, Flagger or a monitoring stack. If
-`kubectl argo rollouts version --short` is unavailable, install the plugin
-with `brew install argoproj/tap/kubectl-argo-rollouts`.
+It runs without a service mesh, Flagger or a monitoring stack. The playbook
+checks the plugin with `kubectl argo rollouts list rollouts -A`.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_components":["rollouts"]}'
@@ -847,8 +853,7 @@ browser dashboard and need no NodePort.
 
 **Kyverno** uses the controller's `kyverno` CLI as well as admission webhooks.
 Check `kyverno version` against `tool_versions.kyverno` in
-[common.yml](../setup/vars/common.yml). Install the CLI with
-`brew install kyverno` if it is missing.
+[common.yml](../setup/vars/common.yml).
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_components":["kyverno"]}'
@@ -1053,7 +1058,7 @@ Only installed tools have a URL. List the active NodePorts with
 kubectl --context pluralsight-kubeadm get services -A --field-selector=spec.type=NodePort
 ```
 
-To save the current URLs and credentials, run `setup/hosts/client_access.yml`
+To refresh the URLs and credentials, run `setup/hosts/client_access.yml`
 with `certification_addons` for the services already installed. For example,
 after installing the three mesh components, run
 
@@ -1062,13 +1067,13 @@ ansible-playbook -i inventories/pluralsight.ini setup/hosts/client_access.yml \
   -e '{"certification":"cnpe","certification_addons":["istio","bookinfo","linkerd"]}'
 ```
 
-Each run replaces `artifacts/access/current.yml` and
-`artifacts/access/credentials.yml` for the selection. Use the
+Each dashboard selection replaces `artifacts/access/current.yml` and
+`artifacts/access/credentials.yml`. Include all the dashboards you want listed. Use the
 [Argo CD](#practise-gitops-recovery-on-pluralsight),
 [Workflows](#run-the-ci-exercises-one-at-a-time) or
 [monitoring](#test-observability-and-costs) example for those groups.
 The combined `istio` and `monitoring` access selection also configures Kiali
-on the home lab port 30095. Keep those access selections separate on Pluralsight.
+on port 30095 in the home lab only.
 
 The cluster playbook restricts [Pluralsight browser ports](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#common-solutions)
 to the source IPv4 address seen over SSH and the three nodes. Run the following
@@ -1099,7 +1104,7 @@ standalone Istio Prometheus both use 30085. Rancher uses 30082 and 30083,
 which overlap with Workflows and Jaeger. Choose one service per NodePort.
 
 Browsers may warn about self-signed lab certificates. Compare the Argo CD
-certificate with `artifacts/access/pluralsight-argocd.crt`. For a new install,
+certificate with `artifacts/access/argocd-server.crt` after access setup. For a new install,
 `argocd admin initial-password --context pluralsight-kubeadm -n argocd` reads the
 initial password. Check the Workflows certificate against
 `artifacts/access/argo-server.crt`. For Workflows, use `kubectl --context pluralsight-kubeadm -n argo create token certification-ui`

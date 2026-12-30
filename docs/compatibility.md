@@ -36,7 +36,7 @@ for vendor support and the exam handbook for exam versions.
 | Calico | 3.33.0 | 1.35–1.37 |
 | Cilium | 1.20.4 | 1.33–1.36; installer stops on 1.37 |
 | Argo CD | 3.6.1 | 1.34–1.37 |
-| Istio | 1.31.4 | 1.32–1.37; CLI and samples use this same release |
+| Istio | 1.31.4 | 1.32–1.37. The installer and samples on the master use this release. |
 | metrics-server | 0.9.1 | Check kubelet authentication and serving certificates |
 | MetalLB | 0.16.2 | Optional native installer; requires a reserved LAN address pool and verifies external HTTP access |
 | kube-bench | 0.16.0 | Installation only; select an appropriate CIS benchmark when running it |
@@ -64,6 +64,7 @@ for vendor support and the exam handbook for exam versions.
 
 The [OpenTelemetry Demo](../README.md#opentelemetry-demo-on-pluralsight) is
 a separate chart. The CNPE `otel` selection installs the Collector.
+See the [project installation guides and practice commands](certifications.md#installation-and-practice-commands).
 
 ## Controller tools
 
@@ -75,7 +76,7 @@ A Homebrew installation can use a different bundled Python version.
 | --- | --- |
 | Base Calico cluster | Ansible, SSH and `kubectl` |
 | Full Kubernetes profile, Cilium bootstrap or controller image cache | The [controller tools playbook](../setup/hosts/controller_tools.yml) installs missing Homebrew clients and checks their versions |
-| Selective Pluralsight CNPE installation | Ansible, SSH, `kubectl` and Helm on `PATH`. Add Crane for `controller_image_cache=true` and the [exercise clients](certifications.md#controller-clients) as needed |
+| Selective Pluralsight CNPE installation | Ansible, SSH and Homebrew. The selected [exercise clients](certifications.md#controller-clients) are prepared automatically. Crane is included when `controller_image_cache=true`. |
 | Linux profiles | Ansible and SSH. The LFCS guest uses AlmaLinux 10.2 with SELinux. LFCA uses Ubuntu 24.04 LTS with AppArmor |
 
 The controller accepts the releases in `tool_versions` and the additional
@@ -86,6 +87,21 @@ installer on the master uses the CLI bundled with the selected mesh release.
 Keep the [installed kubectl within one minor](https://kubernetes.io/releases/version-skew-policy/#kubectl)
 of the API server. A 1.38 client can target 1.37 but exceeds the supported
 range for 1.36. Use a 1.37 client when working with both cluster versions.
+If your default is 1.38, use a separate shell for CAPA or CCA. With the
+versioned Homebrew formula available, these commands leave the global link alone.
+
+```bash
+brew install kubernetes-cli@1.35
+export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"
+kubectl version --client
+```
+
+Use that shell only for the 1.36 lab. Return to your normal shell for CNPE.
+The [client catalog](../setup/vars/controller_clients.yml) uses the executable
+on `PATH`. For Tekton and Gator the Homebrew installation path supplies the
+package version because their binaries can omit accurate release metadata.
+Homebrew installs `promtool` with Prometheus. Ansible does not start the local service.
+
 Backstage development uses Homebrew Node 24, Corepack 0.36.0 or 0.37.0 and
 Yarn 4.18.0.
 

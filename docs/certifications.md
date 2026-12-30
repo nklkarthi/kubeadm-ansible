@@ -269,35 +269,129 @@ with CEL policies before attempting an upgrade or high availability exercise.
 
 ## Controller clients
 
-Full Kubernetes profiles run [controller tools](../setup/hosts/controller_tools.yml)
-on WSL or macOS. The selective `setup/cnpe_tools.yml` workflow assumes you
-have installed the clients needed for your exercise. Use the same clients
-across labs with the selected Kubernetes context.
-See [service access](../README.md#service-access) for initialized logins,
-active UI endpoints and access refresh commands.
+The [CNCF curricula](https://github.com/cncf/curriculum) define the skills to
+practise. The [CNPE exam instructions](https://docs.linuxfoundation.org/tc-docs/certification/important-instructions-cnpe#cnpe-exam-tools)
+give examples of projects you may encounter. They do not prescribe one installer
+for every task. Follow the task's instructions in the exam. Practise with
+`kubectl` and YAML even when a project CLI is available.
 
-| Selected component | Controller clients |
+The exam instructions list `kubectl` with Bash completion and a `k` alias,
+`yq`, `curl`, `wget` and `man` on the designated SSH hosts. This lab runs
+the project clients on your controller. CNPE adds `yq` there. For an
+interactive Bash session with `bash-completion` loaded, use the
+[kubectl quick reference](https://kubernetes.io/docs/reference/kubectl/quick-reference/)
+to enable the shortcut for that session.
+
+```bash
+source <(kubectl completion bash)
+alias k=kubectl
+complete -o default -F __start_kubectl k
+```
+
+### Choose the command for your situation
+
+- **Full certification** — `setup/certification_lab.yml` prepares the clients,
+  cluster and services selected by the profile.
+- **Add a CNPE group** — `setup/cnpe_tools.yml` selects its dependencies,
+  prepares their clients, checks the running cluster, installs the components
+  and initializes access.
+- **Reconnect from another computer** — use `setup/hosts/client_access.yml`
+  with only the installed components. It also prepares missing clients.
+  For Kubernetes access alone use `setup/cluster/fetch-kubeconfig.yml`.
+
+For example, on a Mac or WSL with Homebrew and Ansible, prepare just the
+clients while the servers are stopped.
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/hosts/controller_tools.yml \
+  -e '{"cnpe_components":["tekton","crossplane","argocd","rollouts"]}'
+```
+
+Once the servers are ready, run the [resume check](practical-labs.md#resume-after-each-four-hour-stop).
+For a cluster that already has these components, refresh access and check the clients.
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/hosts/client_access.yml \
+  -e '{"certification":"cnpe","certification_addons":["metrics","tekton","crossplane","argocd","rollouts"]}'
+kubectl get nodes
+kubectl top nodes
+helm list -A
+tkn pipelinerun list -A
+crossplane version
+argocd app list --argocd-context pluralsight-kubeadm-argocd
+kubectl argo rollouts list rollouts -A
+```
+
+An empty list of PipelineRuns, Applications or Rollouts is normal before
+creating resources. Crossplane should report both client and server versions.
+
+### Where configuration lives
+
+| Client | Configuration and access |
 | --- | --- |
-| Full Kubernetes certification profile | `kubectl`, Helm and Crane |
-| CKA, CKAD, CKS and CNPE practice | Kustomize |
-| Argo CD | `argocd` and Kustomize |
-| Argo Workflows | `argo` |
-| Argo Rollouts | `kubectl argo rollouts`, from the official `argoproj/tap` |
-| Istio | `istioctl` |
-| Cilium | `cilium` and `hubble` |
-| Kyverno | `kyverno` |
-| Crossplane | `crossplane` |
-| Backstage development | Node 24, npm, Corepack and Yarn 4 |
-| CKS and CNPE supply-chain practice | Syft, Cosign, Trivy and KubeLinter |
-| OpenTelemetry | `kubectl` for the Collector and SDK packages in the application being instrumented |
-| Linux-only labs | SSH and Ansible on the controller; Linux administration tools inside the selected guest |
+| Kubernetes and clients using its API | Ansible merges the lab context into `~/.kube/config`, selects it and checks `/readyz`. On Pluralsight the context is `pluralsight-kubeadm`. Check `kubectl config current-context`. An exported `KUBECONFIG` must point to the same file. |
+| Helm | Uses the Kubernetes context. The [Helm tasks](../setup/tasks/helm_release.yml) use a private inventory-specific kubeconfig, verified chart archives under `artifacts/charts/` and overrides under `artifacts/helm-values/`. No permanent Helm repo alias is required. |
+| Argo CD | The lab uses the initial admin Secret to create a TLS-verified session and checks `argocd app list`. The named context is in `$XDG_CONFIG_HOME/argocd/config` or `~/.config/argocd/config`. The public certificate is `artifacts/access/argocd-server.crt`. Automatic login requires the original lab password. After rotation use [argocd login](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/) with your current account. |
+| Argo Workflows | `argo` uses Kubernetes access and namespace `argo`. Clear a stale `ARGO_SERVER` override. The browser uses a separate, short-lived token. |
+| Dashboards | [Service access](../README.md#service-access) explains `artifacts/access/current.yml` and private `credentials.yml`. Refresh on each controller. Keep secrets and kubeconfigs out of Git. |
 
-Kubernetes 1.37's client supports the 1.36 and 1.37 cluster profiles under the
-[kubectl version-skew policy](https://kubernetes.io/releases/version-skew-policy/#kubectl).
-Other client releases are pinned separately where their upstream release lines
-differ from their controllers. The Argo CD CLI uses an Argo CD server login, or
-core mode with a kubeconfig context whose namespace is `argocd`; a normal
-Kubernetes context alone does not provide an Argo CD server login.
+### Installation and practice commands
+
+The links in the first column lead to project documentation. The
+[client catalog](../setup/vars/controller_clients.yml) selects Homebrew
+packages, version checks and Kubernetes API commands. The
+[component playbooks](../setup/addons/certification_components.yml) and
+[component tasks](../setup/tasks/addons/) own the cluster installations.
+Run checks only for installed components.
+
+**Delivery and self-service**
+
+| Project | Installation used by Ansible | Practice from the controller |
+| --- | --- | --- |
+| [Argo CD](https://argo-cd.readthedocs.io/en/stable/getting_started/) | Pinned upstream install manifest via server-side kubectl apply | `argocd app list` |
+| [Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/installation/) | Release manifest, executor identity and UI certificate | `argo list -n argo` |
+| [Argo Rollouts](https://argo-rollouts.readthedocs.io/en/stable/installation/) | Release manifest and official kubectl plugin | `kubectl argo rollouts list rollouts -A` |
+| [Argo Events](https://argoproj.github.io/argo-events/installation/) | Versioned controller manifest. The exercise creates a temporary EventBus. | `kubectl get eventbus,eventsources,sensors -A` |
+| [Flux](https://fluxcd.io/flux/installation/) | Release manifest for a lab without a Git write token. Git bootstrap is a separate workflow. | `flux get sources git -A` |
+| [Tekton Pipelines](https://tekton.dev/docs/installation/pipelines/) | Release YAML via kubectl | [tkn](https://github.com/tektoncd/cli) with `tkn pipelinerun list -A` |
+| [Crossplane](https://docs.crossplane.io/latest/get-started/install/) | Helm release in `crossplane-system`, then package resources via kubectl | `helm status crossplane -n crossplane-system` and [crossplane version](https://docs.crossplane.io/latest/cli/) |
+| [Backstage](https://github.com/backstage/charts) | Helm chart with a lab catalog and template | Browser for the portal. Node 24 and Yarn 4 for [app development](https://backstage.io/docs/getting-started/). Run the project CLI inside a Backstage workspace. |
+
+**Networking and policy**
+
+| Project | Installation used by Ansible | Practice from the controller |
+| --- | --- | --- |
+| [Istio](https://istio.io/latest/docs/setup/install/istioctl/) | The [master](../setup/addons/istio_install.yml) runs the matching bundled `istioctl install -f` with settings under `/etc/kubernetes/addons/` | `istioctl version` and `istioctl proxy-status` |
+| [Bookinfo](https://istio.io/latest/docs/examples/bookinfo/) and [Kiali](https://istio.io/latest/docs/ops/integrations/kiali/) | Istio sample manifests. Kiali is a home lab option with Istio and monitoring. | `kubectl get pods -n bookinfo` and the gateway URL |
+| [Linkerd](https://linkerd.io/2-edge/tasks/install-helm/) | Helm CRDs, identity issuer and control plane | `linkerd version` and `linkerd check` |
+| [Flagger](https://docs.flagger.app/install/flagger-install-on-kubernetes) | Helm with a selected traffic provider and Prometheus | `kubectl get canaries.flagger.app -A` |
+| [Kyverno](https://kyverno.io/docs/installation/installation/) | Helm | `kyverno test .` in a policy test directory and `kubectl get clusterpolicies` |
+| [Gatekeeper](https://open-policy-agent.github.io/gatekeeper/website/docs/install/) | Helm | [gator](https://open-policy-agent.github.io/gatekeeper/website/docs/gator/) for offline tests and `kubectl get constrainttemplates` for admission |
+| [OPA](https://www.openpolicyagent.org/docs/deploy) | Official OPA image as a cluster-internal server with a mounted lab policy | `opa check .` in a Rego directory and `kubectl get svc -n opa` |
+| [Gateway API](https://gateway-api.sigs.k8s.io/guides/) and [Traefik](https://doc.traefik.io/traefik/getting-started/install-traefik/) | Standard CRDs via kubectl, then Traefik via Helm | `kubectl get gatewayclasses` and `helm status traefik -n traefik` |
+
+**Telemetry and costs**
+
+| Project | Installation used by Ansible | Practice from the controller |
+| --- | --- | --- |
+| [Prometheus, Grafana and Alertmanager](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack) | [Argo CD renders the Helm chart](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/) and owns the Application. It has no Helm release entry. | `argocd app get kube-prometheus-stack`, [promtool](https://prometheus.io/docs/prometheus/latest/command-line/promtool/) for rule files, Grafana and Alertmanager UIs |
+| [OpenTelemetry Collector](https://opentelemetry.io/docs/platforms/kubernetes/helm/collector/) | Helm deployment. The [demo](https://opentelemetry.io/docs/demo/kubernetes-deployment/) is a separate chart. | `helm status otel -n opentelemetry` and OTLP from the application |
+| [Jaeger](https://www.jaegertracing.io/docs/latest/deployment/kubernetes/) | Helm, with optional local trace storage | `helm status jaeger -n jaeger` and Jaeger UI |
+| [OpenCost](https://opencost.io/docs/installation/helm/) | Helm using the existing Prometheus service | `helm status opencost -n opencost` and OpenCost UI |
+
+**Cluster and host tools**
+
+| Project | Installation used by Ansible | Where to practise |
+| --- | --- | --- |
+| [Kubernetes](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/) | Node packages, containerd, kubeadm init and join | `kubectl get nodes` on the controller. Run kubeadm and inspect kubelet on the nodes. |
+| [Calico](https://docs.tigera.io/calico/latest/getting-started/kubernetes/self-managed-onprem/onpremises) | Pinned Calico manifest with the lab pod CIDR | `kubectl -n kube-system get ds calico-node` |
+| [Cilium](https://docs.cilium.io/en/stable/installation/k8s-install-helm/) and [Hubble](https://docs.cilium.io/en/stable/observability/hubble/setup/) | Cilium Helm chart with Hubble Relay and UI enabled | `cilium status` and `hubble observe` using the [CCA test's temporary relay connection](../tests/tasks/cca.yml) |
+| [Metrics Server](https://github.com/kubernetes-sigs/metrics-server) | Release manifest and kubelet serving certificates | `kubectl top nodes` |
+| [Local Path](https://github.com/rancher/local-path-provisioner) and [MetalLB](https://metallb.io/installation/) | Upstream manifests. Optional MetalLB also requires a reserved pool. | `kubectl get storageclasses` and `kubectl get ipaddresspools -A` |
+| [AppArmor](https://kubernetes.io/docs/tutorials/security/apparmor/), [Falco](https://falco.org/docs/setup/packages/), [gVisor](https://gvisor.dev/docs/user_guide/install/) and [kube-bench](https://github.com/aquasecurity/kube-bench) | Host packages or runtime bundles. [Audit policy](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) is configured on the control plane. | SSH to the relevant guest for host checks. Use `kubectl get runtimeclasses` for gVisor. |
+| [Buildah](https://github.com/containers/buildah/blob/main/install.md), [Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) and [Crane](https://github.com/google/go-containerregistry/blob/main/cmd/crane/README.md) | Buildah via APT on the first worker for image-building profiles. Homebrew for Kustomize and the optional controller image cache. | Build on the worker. Render manifests and inspect registry images from the controller. |
+| [Syft](https://oss.anchore.com/docs/installation/syft/), [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/), [Trivy](https://trivy.dev/) and [KubeLinter](https://github.com/stackrox/kube-linter) | Homebrew with the full CKS and CNPE profiles | [Run local supply-chain checks](../tests/controller_practical.yml) |
+| LFCS and LFCA | [Guest packages](../setup/vars/linux.yml) through DNF or APT | [SSH to the selected Linux VM](linux-certifications.md). No Kubernetes context required. |
 
 For a WSL application sending OTLP telemetry, forward the selected Collector:
 

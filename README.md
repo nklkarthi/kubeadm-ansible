@@ -27,8 +27,7 @@ workloads. Use the linked guides for the tasks you need to practise yourself.
 - Home VM defaults: Ubuntu 24.04 LTS, 2 CPUs and 4 GB RAM per Kubernetes node.
 - Guest addresses must be stable and reachable from each other and the controller.
 - Pod and service networks must not overlap the guest networks.
-- Full Kubernetes profiles use Homebrew to install missing clients and check their versions.
-- For the Pluralsight CNPE tool groups, put `kubectl` and Helm on `PATH`. See the [tool requirements](docs/compatibility.md#controller-tools).
+- Kubernetes profiles and selective CNPE installs use Homebrew to prepare and verify [the selected clients](docs/certifications.md#controller-clients). Keep Homebrew on your `PATH` and check [kubectl compatibility](docs/compatibility.md#controller-tools).
 - Optional: sign in with `gh auth login` on the controller to use authenticated,
   checksummed GitHub release downloads. GitHub credentials stay on the controller.
 - Home VM management uses Vagrant and Homebrew, with native Hyper-V on Windows
@@ -522,11 +521,11 @@ Use the same hostname after restarting the servers.
 For **local VMs**, Istio uses 30088 for HTTP and 30444 for HTTPS.
 Argo CD uses 30080 for HTTP and 30443 for HTTPS.
 
-Full certification setup runs `setup/hosts/client_access.yml`. The selective
-CNPE installer configures Services directly. To refresh logins after a
-selective install, follow the [access commands](docs/practical-labs.md#open-the-selected-services).
-Each access run replaces `artifacts/access/current.yml` and
-`artifacts/access/credentials.yml` for its selection. Keep these files private.
+Full profiles and selective CNPE installs run `setup/hosts/client_access.yml`.
+It checks the selected clients and saves dashboard details privately in
+`artifacts/access/current.yml` and `artifacts/access/credentials.yml`.
+For an existing cluster, [refresh the selected logins](docs/practical-labs.md#open-the-selected-services)
+from each controller. See [installation methods and CLI checks](docs/certifications.md#installation-and-practice-commands).
 
 | Interface | Home lab URL | Sign-in |
 | --- | --- | --- |
@@ -556,7 +555,7 @@ It changes when the VMs are recreated. Workflow UI tokens are requested for
 ansible-playbook setup/hosts/client_access.yml -e @profiles/certifications/cnpe.yml
 ```
 
-Argo Workflows, Rollouts, Istio, Cilium, Kyverno and Crossplane clients use the
+Argo Workflows, Rollouts, Flux, Tekton, Linkerd, Istio, Cilium and Crossplane use the
 selected Kubernetes context. The workflow UI identity can manage workflows in
 `argo`; choose `workflow-executor` as the workflow service account when submitting
 from that interface.
