@@ -41,10 +41,15 @@
                     - name: verify
                       dependencies: [prepare]
                       template: verify
+                      arguments:
+                        artifacts:
+                          - name: message
+                            raw:
+                              data: '{{ "{{tasks.prepare.outputs.result}}" }}'
               - name: prepare
                 container:
                   image: docker.io/library/busybox:1.37.0
-                  command: [echo, workflow-prepared]
+                  command: [echo, '{{ "{{workflow.parameters.message}}" }}']
                   resources:
                     requests: {cpu: 100m, memory: 128Mi}
                     limits: {cpu: 500m, memory: 256Mi}
@@ -53,8 +58,6 @@
                   artifacts:
                     - name: message
                       path: /tmp/message
-                      raw:
-                        data: '{{ "{{ workflow.parameters.message }}" }}'
                 container:
                   image: docker.io/library/busybox:1.37.0
                   command: [sh, -c, 'test "$(cat /tmp/message)" = workflow-artifact-ready && echo workflow-completed']
@@ -79,4 +82,4 @@
       - (workflows_dag.stdout | from_json).status.nodes.values() | selectattr('type', 'equalto', 'Pod') | selectattr('phase', 'equalto', 'Succeeded') | list | length == 2
 - name: Record verified workflow execution
   ansible.builtin.set_fact:
-    certification_completed_checks: '{{ certification_completed_checks | default([]) + ["Argo Workflows executes a dependency-ordered DAG with a narrowly scoped executor identity", "workflow parameters are delivered as an input artifact and verified by the task", "the controller-side Argo CLI reads the completed execution graph"] }}'
+    certification_completed_checks: '{{ certification_completed_checks | default([]) + ["Argo Workflows executes a dependency-ordered DAG with a narrowly scoped executor identity", "the second task verifies the first task output as an input artifact", "the controller-side Argo CLI reads the completed execution graph"] }}'

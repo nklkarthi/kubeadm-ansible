@@ -1,0 +1,16 @@
+---
+- name: Evaluate the sample policy through the Kubernetes Service proxy
+  ansible.builtin.command:
+    argv: [kubectl, create, --raw=/api/v1/namespaces/opa/services/opa:http/proxy/v1/data/cnpe/allow, -f, '-']
+    stdin: '{{ {"input": item.input} | to_json }}'
+  loop:
+    - {input: {environment: practice}, expected: true}
+    - {input: {environment: production}, expected: false}
+    - {input: {}, expected: false}
+  register: opa_decision
+  changed_when: false
+  failed_when: opa_decision.rc != 0 or (opa_decision.stdout | from_json).result is not sameas item.expected
+- name: Record the verified OPA decisions
+  ansible.builtin.set_fact:
+    certification_completed_checks:
+      - OPA allowed practice and denied production and missing environments.

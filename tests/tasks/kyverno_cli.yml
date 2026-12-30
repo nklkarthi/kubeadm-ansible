@@ -16,24 +16,20 @@
       loop:
         - name: policy.yaml
           definition:
-            apiVersion: kyverno.io/v1
-            kind: ClusterPolicy
+            apiVersion: policies.kyverno.io/v1
+            kind: ValidatingPolicy
             metadata: {name: require-training}
             spec:
-              validationFailureAction: Enforce
-              background: false
-              rules:
-                - name: training-label
-                  match:
-                    any:
-                      - resources:
-                          kinds: [ConfigMap]
-                  validate:
-                    message: A training label is required.
-                    pattern:
-                      metadata:
-                        labels:
-                          training: enabled
+              validationActions: [Deny]
+              matchConstraints:
+                resourceRules:
+                  - apiGroups: [""]
+                    apiVersions: [v1]
+                    operations: [CREATE, UPDATE]
+                    resources: [configmaps]
+              validations:
+                - expression: 'has(object.metadata.labels) && "training" in object.metadata.labels && object.metadata.labels["training"] == "enabled"'
+                  message: A training label is required.
         - name: allowed.yaml
           definition:
             apiVersion: v1
@@ -58,12 +54,12 @@
             resources: [allowed.yaml, denied.yaml]
             results:
               - policy: require-training
-                rule: training-label
+                isValidatingPolicy: true
                 resources: [allowed]
                 kind: ConfigMap
                 result: pass
               - policy: require-training
-                rule: training-label
+                isValidatingPolicy: true
                 resources: [denied]
                 kind: ConfigMap
                 result: fail

@@ -128,34 +128,26 @@
   ansible.builtin.command: kubectl rollout status deployment/{{ item }} -n {{ test_namespace }} --timeout=180s
   loop: '{{ events_owned_deployments }}'
   changed_when: false
-- name: Deliver a webhook event through the cluster network
+- name: Send a webhook through the Kubernetes Service proxy
   ansible.builtin.command:
     argv:
       - kubectl
-      - exec
-      - deployment/web
-      - -n
-      - '{{ test_namespace }}'
-      - --
-      - wget
-      - -T
-      - '5'
-      - -qO-
-      - '--header=Content-Type: application/json'
-      - '--post-data={"message":"CAPA-event-delivered"}'
-      - http://webhook-eventsource-svc:12000/training
+      - create
+      - --raw=/api/v1/namespaces/{{ test_namespace }}/services/webhook-eventsource-svc:12000/proxy/training
+      - -f
+      - '-'
+    stdin: '{"message":"CAPA-event-delivered"}'
   register: events_webhook_response
   changed_when: true
   until: events_webhook_response.rc == 0
   retries: 6
   delay: 3
-- name: Require the event to create and complete its job
-  ansible.builtin.command: kubectl wait job/event-job -n {{ test_namespace }} --for=condition=Complete --timeout=180s
-  register: events_job_completion
+- name: Wait for the sensor to create the job
+  ansible.builtin.command: kubectl wait job/event-job -n {{ test_namespace }} --for=create --timeout=90s
   changed_when: false
-  until: events_job_completion.rc == 0
-  retries: 6
-  delay: 3
+- name: Wait for the triggered job to complete
+  ansible.builtin.command: kubectl wait job/event-job -n {{ test_namespace }} --for=condition=Complete --timeout=180s
+  changed_when: false
 - name: Read the parameterized event job output
   ansible.builtin.command: kubectl logs job/event-job -n {{ test_namespace }}
   register: events_job_output

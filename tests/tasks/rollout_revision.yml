@@ -15,12 +15,14 @@
           blueGreen:
             activeService: delivery-active
             previewService: delivery-preview
-            autoPromotionEnabled: true
+            autoPromotionEnabled: false
             scaleDownDelaySeconds: 5
+            abortScaleDownDelaySeconds: 5
         template:
           metadata:
             labels: {app: progressive-delivery}
           spec:
+            automountServiceAccountToken: false
             containers:
               - name: web
                 image: docker.io/library/busybox:1.37.0
@@ -32,10 +34,58 @@
                 resources:
                   requests: {cpu: 10m, memory: 8Mi}
                   limits: {cpu: 100m, memory: 32Mi}
-- name: Require the active service to deliver the selected revision
-  ansible.builtin.command: kubectl exec deployment/web -n {{ test_namespace }} -- wget -T 5 -q -O- http://delivery-active
-  register: rollout_response
-  changed_when: false
-  until: rollout_response.rc == 0 and rollout_response.stdout | trim == delivery_revision
-  retries: 30
-  delay: 3
+- name: Exercise blue-green traffic from the controller
+  delegate_to: localhost
+  become: false
+  environment:
+    KUBECONFIG: '{{ controller_kubeconfig }}'
+  vars:
+    service_proxy: '/api/v1/namespaces/{{ test_namespace }}/services'
+    stable_color: '{{ "green" if delivery_revision == "red" else "blue" }}'
+  block:
+    - name: Verify the candidate before changing live traffic
+      when: delivery_revision != 'blue'
+      block:
+        - name: Wait for manual promotion
+          ansible.builtin.command: kubectl -n {{ test_namespace }} wait rollout/delivery --for=jsonpath={.status.phase}=Paused --timeout=180s
+          changed_when: false
+        - name: Check that active and preview return different revisions
+          ansible.builtin.command: kubectl get --raw={{ service_proxy }}/delivery-{{ item.service }}:http/proxy/
+          loop:
+            - {service: active, color: '{{ stable_color }}'}
+            - {service: preview, color: '{{ delivery_revision }}'}
+          register: delivery_response
+          changed_when: false
+          until: delivery_response.rc == 0 and delivery_response.stdout | trim == item.color
+          retries: 15
+          delay: 2
+        - name: Promote green or abort red
+          ansible.builtin.command:
+            argv: ['{{ rollouts_binary }}', '{{ "promote" if delivery_revision == "green" else "abort" }}', delivery, -n, '{{ test_namespace }}']
+          changed_when: true
+    - name: Verify the aborted release before reverting its template
+      when: delivery_revision == 'red'
+      block:
+        - name: Wait for the controller to acknowledge the abort
+          ansible.builtin.command: kubectl -n {{ test_namespace }} wait rollout/delivery --for=jsonpath={.status.phase}=Degraded --timeout=120s
+          changed_when: false
+        - name: Require the active Service to keep serving green after abort
+          ansible.builtin.command: kubectl get --raw={{ service_proxy }}/delivery-active:http/proxy/
+          register: aborted_response
+          changed_when: false
+          failed_when: aborted_response.rc != 0 or aborted_response.stdout | trim != 'green'
+        - name: Revert the aborted template to the last promoted revision
+          ansible.builtin.command:
+            argv: ['{{ rollouts_binary }}', undo, delivery, -n, '{{ test_namespace }}']
+          changed_when: true
+    - name: Require the controller to report a healthy rollout
+      ansible.builtin.command:
+        argv: ['{{ rollouts_binary }}', status, delivery, -n, '{{ test_namespace }}', --timeout=180s]
+      changed_when: false
+    - name: Verify the live revision over HTTP
+      ansible.builtin.command: kubectl get --raw={{ service_proxy }}/delivery-active:http/proxy/
+      register: active_response
+      changed_when: false
+      until: active_response.rc == 0 and active_response.stdout | trim == ("blue" if delivery_revision == "blue" else "green")
+      retries: 15
+      delay: 2

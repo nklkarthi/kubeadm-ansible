@@ -5,8 +5,9 @@
 - name: Identify this test's telemetry
   ansible.builtin.set_fact:
     otel_test_marker: "{{ test_namespace }}-telemetry"
+    otel_test_trace: "{{ (test_namespace | hash('sha256'))[:32] }}"
 - name: Read a current timestamp for trace telemetry
-  ansible.builtin.command: date +%s%N
+  ansible.builtin.command: date +%s
   register: otel_test_timestamp
   changed_when: false
 - name: Deliver logs, metrics and traces to the configured Collector pipelines
@@ -56,6 +57,10 @@
                     gauge:
                       dataPoints:
                         - asInt: "1"
+                          timeUnixNano: "{{ otel_test_timestamp.stdout }}000000000"
+                          attributes:
+                            - key: exercise
+                              value: {stringValue: '{{ test_namespace }}'}
     - signal: traces
       body:
         resourceSpans:
@@ -68,16 +73,17 @@
               - scope:
                   name: certification
                 spans:
-                  - traceId: 5b8efff798038103d269b633813fc60c
+                  - traceId: '{{ otel_test_trace }}'
                     spanId: e3eee6d79f7b005d
                     name: "{{ otel_test_marker }}"
                     kind: 1
-                    startTimeUnixNano: "{{ otel_test_timestamp.stdout }}"
-                    endTimeUnixNano: "{{ ((otel_test_timestamp.stdout | int) + 1000000) | string }}"
+                    startTimeUnixNano: "{{ otel_test_timestamp.stdout }}000000000"
+                    endTimeUnixNano: "{{ otel_test_timestamp.stdout }}001000000"
   loop_control:
     label: "{{ item.signal }}"
   changed_when: false
 - name: Read the actual exported telemetry from the Collector
+  when: ci_tool | default('') != 'otel'
   ansible.builtin.command: kubectl logs deployment/otel-collector -n opentelemetry --since=5m
   register: otel_exported_signals
   changed_when: false
@@ -86,9 +92,33 @@
   retries: 12
   delay: 5
 - name: Record verified telemetry delivery
+  when: ci_tool | default('') != 'otel'
   ansible.builtin.set_fact:
     certification_completed_checks: '{{ certification_completed_checks + ["OTLP HTTP receiver accepts log, metric and trace payloads", "configured memory limiter
       and batch pipelines deliver telemetry to the debug exporter", "Collector output contains the unique test service and metric"] }}'
+- name: Check the CNPE Collector exports in the configured backends
+  when: ci_tool | default('') == 'otel'
+  block:
+    - name: Look up this run's exact trace in Jaeger
+      ansible.builtin.uri:
+        url: 'http://{{ lab_access_host }}:30083/api/traces/{{ otel_test_trace }}'
+        return_content: true
+      register: jaeger_trace
+      until: jaeger_trace.status == 200 and otel_test_marker in jaeger_trace.content
+      retries: 18
+      delay: 5
+    - name: Verify Prometheus scraped this run's exported gauge
+      ansible.builtin.uri:
+        url: 'http://{{ lab_access_host }}:{{ lab_nodeports.prometheus }}/api/v1/query?query={{ otel_query | urlencode }}'
+      vars:
+        otel_query: 'certification_requests{exercise="{{ test_namespace }}"}'
+      register: otel_gauge
+      until: otel_gauge.status == 200 and otel_gauge.json.data.result | length > 0 and otel_gauge.json.data.result[0].value[1] == '1'
+      retries: 30
+      delay: 5
+    - name: Record the verified telemetry paths
+      ansible.builtin.set_fact:
+        certification_completed_checks: '{{ certification_completed_checks + ["Jaeger returns the submitted trace", "Prometheus scraped the exported gauge"] }}'
 - name: Send SDK-generated telemetry over OTLP gRPC
   ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
   loop: [traces, metrics, logs]
@@ -126,6 +156,7 @@
   loop: [traces, metrics, logs]
   changed_when: false
 - name: Require all SDK-generated signals in the Collector output
+  when: ci_tool | default('') != 'otel'
   ansible.builtin.command: kubectl logs deployment/otel-collector -n opentelemetry --since=5m
   register: otel_sdk_export
   changed_when: false
@@ -134,4 +165,4 @@
   delay: 5
 - name: Record verified SDK export behavior
   ansible.builtin.set_fact:
-    certification_completed_checks: '{{ certification_completed_checks + ["the official SDK-based generator exports traces, metrics and logs over OTLP gRPC", "resource attributes survive the Collector processing pipeline"] }}'
+    certification_completed_checks: '{{ certification_completed_checks + ["the official SDK-based generator completes trace, metric and log requests over OTLP gRPC"] }}'

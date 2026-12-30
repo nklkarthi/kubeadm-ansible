@@ -91,6 +91,7 @@
             rules:
               - to:
                   - operation:
+                      ports: ['8080']
                       paths: [/denied]
         - apiVersion: networking.istio.io/v1
           kind: Gateway

@@ -1,0 +1,35 @@
+---
+- name: Check the OpenCost user interface
+  ansible.builtin.uri:
+    url: 'http://{{ lab_access_host }}:30089/'
+    return_content: true
+  register: cost_ui
+  until: cost_ui.status == 200 and '<html' in cost_ui.content
+  retries: 12
+  delay: 5
+- name: Wait for Prometheus to scrape node prices
+  ansible.builtin.uri:
+    url: 'http://{{ lab_access_host }}:{{ lab_nodeports.prometheus }}/api/v1/query?query=node_total_hourly_cost'
+  register: cost_prices
+  until: cost_prices.status == 200 and cost_prices.json.data.result | length >= groups[cluster_hosts] | length
+  retries: 36
+  delay: 5
+- name: Require real namespace allocations from the internal cost API
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - get
+      - '--raw=/api/v1/namespaces/opencost/services/http:opencost:http/proxy/allocation?window=30m&aggregate=namespace&accumulate=true'
+  changed_when: false
+  register: allocations
+  until: >-
+    allocations.rc == 0 and (allocations.stdout | from_json).data | length > 0 and
+    (allocations.stdout | from_json).data[0]['kube-system'].totalCost | default(0) | float > 0
+  retries: 30
+  delay: 10
+- name: Record verified cost checks
+  ansible.builtin.set_fact:
+    certification_completed_checks:
+      - OpenCost serves the web UI
+      - Prometheus has node price samples
+      - OpenCost attributes a positive cost to the kube-system namespace

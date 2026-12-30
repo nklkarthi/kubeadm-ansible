@@ -1,5 +1,5 @@
 ---
-- name: Create a dynamically provisioned application volume and HTTP routes
+- name: Create a dynamically provisioned application volume and its consumer
   ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
   vars:
     manifest_definition:
@@ -34,6 +34,7 @@
                   app: persistent-web
               spec:
                 automountServiceAccountToken: false
+                terminationGracePeriodSeconds: 2
                 containers:
                   - name: web
                     image: docker.io/library/busybox:1.37.0
@@ -60,6 +61,14 @@
                   - name: app-data
                     persistentVolumeClaim:
                       claimName: app-data
+- name: Expose the application through Ingress and Gateway API
+  when: verify_routes | default(true) | bool
+  ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
+  vars:
+    manifest_definition:
+      apiVersion: v1
+      kind: List
+      items:
         - apiVersion: v1
           kind: Service
           metadata:
@@ -120,28 +129,20 @@
     that:
       - (bound_app_volume.stdout | from_json).status.phase == 'Bound'
       - (bound_app_volume.stdout | from_json).spec.volumeName | length > 0
-- name: Verify ingress routing from the controller
+- name: Verify the responses through Ingress and Gateway API
+  when: verify_routes | default(true) | bool
   ansible.builtin.uri:
-    url: http://{{ lab_access_host }}:{{ lab_nodeports.traefik_http }}/
+    url: http://{{ test_service_host }}:{{ lab_nodeports.traefik_http }}/
     headers:
-      Host: '{{ test_namespace }}.lab.invalid'
+      Host: '{{ item }}'
     return_content: true
-  delegate_to: localhost
+  loop:
+    - '{{ test_namespace }}.lab.invalid'
+    - 'gateway-{{ test_namespace }}.lab.invalid'
+  delegate_to: '{{ test_service_probe_host }}'
   become: false
-  register: ingress_response
-  until: ingress_response.status == 200 and ingress_response.content | trim == 'persistent-content'
-  retries: 15
-  delay: 2
-- name: Verify Gateway API routing from the controller
-  ansible.builtin.uri:
-    url: http://{{ lab_access_host }}:{{ lab_nodeports.traefik_http }}/
-    headers:
-      Host: gateway-{{ test_namespace }}.lab.invalid
-    return_content: true
-  delegate_to: localhost
-  become: false
-  register: gateway_response
-  until: gateway_response.status == 200 and gateway_response.content | trim == 'persistent-content'
+  register: route_response
+  until: route_response.status == 200 and route_response.content | trim == 'persistent-content'
   retries: 15
   delay: 2
 - name: Write a unique persistent marker
@@ -181,8 +182,15 @@
   delay: 5
   changed_when: false
 - name: Record storage and routing checks
+  vars:
+    storage_checks:
+      - Dynamic volume provisioning and binding
+      - Persistent data survives pod recreation
+      - Delete reclaim policy removes the persistent volume
+    route_checks:
+      - Ingress routing returns the application response
+      - Gateway API HTTPRoute routing returns the application response
   ansible.builtin.set_fact:
-    certification_completed_checks: '{{ certification_completed_checks | default([]) + [''dynamic volume provisioning
-      and binding'', ''persistent data survives pod recreation'', ''Delete reclaim policy removes the persistent
-      volume'', ''Ingress routing returns the application response'', ''Gateway API HTTPRoute routing returns
-      the application response''] }}'
+    certification_completed_checks: >-
+      {{ certification_completed_checks | default([]) + storage_checks
+      + (route_checks if verify_routes | default(true) | bool else []) }}

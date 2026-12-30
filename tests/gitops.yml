@@ -1,0 +1,101 @@
+---
+- name: Verify Git reconciliation and recovery for one installed controller
+  hosts: '{{ control_plane_hosts }}[0]'
+  become: true
+  gather_facts: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars_files:
+    - ../setup/vars/common.yml
+  tasks:
+    - name: Select one GitOps exercise
+      ansible.builtin.assert:
+        that: gitops_tool | default('') in ['argocd', 'flux']
+        fail_msg: Use -e gitops_tool=argocd or -e gitops_tool=flux.
+    - name: Check the selected controller before creating test resources
+      ansible.builtin.command:
+        argv: [kubectl, rollout, status, '{{ item.workload }}', -n, '{{ item.namespace }}', --timeout=120s]
+      changed_when: false
+      loop: '{{ controllers[gitops_tool] }}'
+      vars:
+        controllers:
+          argocd:
+            - {namespace: '{{ argocd_namespace | default("argocd") }}', workload: statefulset/argocd-application-controller}
+          flux:
+            - {namespace: flux-system, workload: deployment/source-controller}
+            - {namespace: flux-system, workload: deployment/kustomize-controller}
+    - name: Choose an isolated namespace for the selected exercise
+      ansible.builtin.set_fact:
+        test_namespace: cnpe-{{ gitops_tool }}-{{ now(utc=true, fmt="%Y%m%d%H%M%S") }}
+        certification_completed_checks: []
+    - name: Create the exercise namespace
+      ansible.builtin.command: kubectl create namespace {{ test_namespace }}
+      changed_when: true
+    - name: Exercise the selected GitOps controller
+      block:
+        - name: Verify Argo CD restores a scaled-down deployment
+          ansible.builtin.include_tasks: tasks/cgoa.yml
+          vars:
+            certification_verify_core: false
+          when: gitops_tool == 'argocd'
+        - name: Verify Flux restores a deleted service
+          when: gitops_tool == 'flux'
+          block:
+            - name: Reconcile the pinned Podinfo Kustomize directory
+              ansible.builtin.include_tasks: ../setup/tasks/apply_manifest.yml
+              vars:
+                manifest_definition:
+                  apiVersion: v1
+                  kind: List
+                  items:
+                    - apiVersion: source.toolkit.fluxcd.io/v1
+                      kind: GitRepository
+                      metadata: {name: podinfo, namespace: '{{ test_namespace }}'}
+                      spec:
+                        interval: 5m
+                        url: https://github.com/stefanprodan/podinfo.git
+                        ref: {tag: '{{ tool_versions.podinfo }}'}
+                    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+                      kind: Kustomization
+                      metadata: {name: podinfo, namespace: '{{ test_namespace }}'}
+                      spec:
+                        interval: 1m
+                        targetNamespace: '{{ test_namespace }}'
+                        path: ./kustomize
+                        prune: true
+                        wait: true
+                        timeout: 2m
+                        sourceRef: {kind: GitRepository, name: podinfo}
+            - name: Wait for the Git source and workload to become ready
+              ansible.builtin.command: kubectl -n {{ test_namespace }} wait {{ item }}/podinfo --for=condition=Ready --timeout=240s
+              loop: [gitrepository, kustomization]
+              changed_when: false
+            - name: Read the revision fetched for the pinned tag
+              ansible.builtin.command: kubectl -n {{ test_namespace }} get gitrepository/podinfo -o jsonpath={.status.artifact.revision}
+              register: flux_source
+              changed_when: false
+            - name: Verify the applied revision matches the fetched commit
+              ansible.builtin.command: kubectl -n {{ test_namespace }} get kustomization/podinfo -o jsonpath={.status.lastAppliedRevision}
+              register: flux_applied
+              changed_when: false
+              failed_when: >-
+                flux_applied.rc != 0 or flux_applied.stdout != flux_source.stdout or
+                not flux_source.stdout.startswith(tool_versions.podinfo ~ '@sha1:') or
+                flux_source.stdout is not search('[0-9a-f]{40}$')
+            - name: Delete only the exercise service
+              ansible.builtin.command: kubectl -n {{ test_namespace }} delete service/podinfo
+              changed_when: true
+            - name: Wait for Flux to recreate the service
+              ansible.builtin.command: kubectl -n {{ test_namespace }} wait service/podinfo --for=create --timeout=150s
+              changed_when: false
+            - name: Verify the restored service has a ready backend
+              ansible.builtin.command: kubectl -n {{ test_namespace }} get endpointslice -l kubernetes.io/service-name=podinfo -o jsonpath={.items[*].endpoints[*].conditions.ready}
+              register: flux_backends
+              until: "'true' in flux_backends.stdout.split()"
+              retries: 12
+              delay: 5
+              changed_when: false
+      always:
+        - name: Remove only the exercise namespace
+          ansible.builtin.command: kubectl delete namespace {{ test_namespace }} --wait=true --timeout=180s
+          changed_when: true

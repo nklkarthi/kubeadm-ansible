@@ -1,0 +1,61 @@
+---
+- name: Start a protected backend and two clients with different injection settings
+  ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
+  loop: [backend, meshed, plaintext]
+  vars:
+    manifest_definition:
+      apiVersion: v1
+      kind: Pod
+      metadata:
+        namespace: '{{ test_namespace }}'
+        name: '{{ item }}'
+        labels: {app: '{{ item }}'}
+        annotations:
+          linkerd.io/inject: '{{ "disabled" if item == "plaintext" else "enabled" }}'
+          config.linkerd.io/default-inbound-policy: all-authenticated
+      spec:
+        terminationGracePeriodSeconds: 5
+        containers:
+          - name: app
+            image: docker.io/library/busybox:1.37.0
+            command:
+              - sh
+              - -c
+              - '{{ "echo linkerd-ok > /tmp/index.html && exec httpd -f -p 8080 -h /tmp" if item == "backend" else "exec sleep 600" }}'
+            resources:
+              requests: {cpu: 5m, memory: 8Mi}
+              limits: {cpu: 100m, memory: 32Mi}
+- name: Expose only the backend inside the exercise namespace
+  ansible.builtin.command: kubectl -n {{ test_namespace }} expose pod backend --port=8080 --name=backend
+  changed_when: true
+- name: Wait for both proxy identities and the unmeshed client
+  ansible.builtin.command: kubectl -n {{ test_namespace }} wait pod/backend pod/meshed pod/plaintext --for=condition=Ready --timeout=240s
+  changed_when: false
+- name: Verify the authenticated request through the service
+  ansible.builtin.command: kubectl -n {{ test_namespace }} exec meshed -c app -- wget -T 5 -qO- http://backend:8080/
+  register: linkerd_request
+  changed_when: false
+  until: linkerd_request.rc == 0 and linkerd_request.stdout | trim == 'linkerd-ok'
+  retries: 12
+  delay: 3
+- name: Verify the same request is denied without a proxy identity
+  ansible.builtin.command: kubectl -n {{ test_namespace }} exec plaintext -c app -- wget -T 5 -SO- http://backend:8080/
+  register: linkerd_denied
+  failed_when: linkerd_denied.rc == 0 or '403' not in linkerd_denied.stderr
+  changed_when: false
+- name: Check the backend proxy counted traffic with this client's mTLS identity
+  ansible.builtin.command: kubectl -n {{ test_namespace }} exec backend -c app -- wget -T 5 -qO- http://127.0.0.1:4191/metrics
+  register: linkerd_metrics
+  changed_when: false
+  until: >-
+    linkerd_metrics.stdout_lines | select('match', '^response_total.*')
+    | select('search', 'default.' ~ test_namespace ~ '.serviceaccount.identity.linkerd.cluster.local')
+    | select('search', 'tls="true"') | list | length > 0
+  retries: 6
+  delay: 3
+- name: Record the verified mesh checks
+  ansible.builtin.set_fact:
+    certification_completed_checks:
+      - A meshed client reaches the protected service
+      - The same request from a plaintext client returns HTTP 403
+      - The backend proxy reports mTLS and the client identity

@@ -4,7 +4,7 @@ repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repository_root"
 count=0
 for inventory in setup/inventory inventories/pluralsight.ini; do
-    for playbook in setup/*.yml setup/cluster/*.yml setup/addons/*.yml setup/security/*.yml setup/hosts/*.yml setup/maintenance/*.yml; do
+    for playbook in setup/*.yml setup/cluster/*.yml setup/addons/*.yml setup/security/*.yml setup/hosts/*.yml setup/maintenance/*.yml tests/ci.yml tests/gitops.yml; do
         ansible-playbook -i "$inventory" "$playbook" --syntax-check >/dev/null
         count=$((count + 1))
     done

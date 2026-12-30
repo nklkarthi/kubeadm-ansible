@@ -1,0 +1,53 @@
+---
+- name: Run a Tekton pipeline that passes a result between two tasks
+  ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
+  vars:
+    manifest_definition:
+      apiVersion: tekton.dev/v1
+      kind: PipelineRun
+      metadata: {name: delivery, namespace: '{{ test_namespace }}'}
+      spec:
+        timeouts: {pipeline: 4m}
+        pipelineSpec:
+          tasks:
+            - name: prepare
+              taskSpec:
+                results: [{name: message}]
+                steps:
+                  - name: write
+                    image: docker.io/library/busybox:1.37.0
+                    command: [sh, -c]
+                    args: ['printf %s pipeline-ready > "$(results.message.path)"']
+                    computeResources:
+                      requests: {cpu: 10m, memory: 8Mi}
+                      limits: {cpu: 250m, memory: 64Mi}
+            - name: verify
+              params: [{name: message, value: '$(tasks.prepare.results.message)'}]
+              taskSpec:
+                params: [{name: message, type: string}]
+                steps:
+                  - name: check
+                    image: docker.io/library/busybox:1.37.0
+                    command: [test]
+                    args: ['$(params.message)', '=', pipeline-ready]
+                    computeResources:
+                      requests: {cpu: 10m, memory: 8Mi}
+                      limits: {cpu: 250m, memory: 64Mi}
+- name: Wait for the pipeline to reach a terminal state
+  ansible.builtin.command: kubectl wait pipelinerun/delivery -n {{ test_namespace }} --for=jsonpath={.status.completionTime} --timeout=260s
+  changed_when: false
+- name: Read the completed pipeline status
+  ansible.builtin.command: kubectl get pipelinerun/delivery -n {{ test_namespace }} -o json
+  register: tekton_run
+  changed_when: false
+- name: Verify that both tasks ran and the downstream result check passed
+  ansible.builtin.assert:
+    that:
+      - pipeline.conditions | selectattr('type', 'equalto', 'Succeeded') | map(attribute='status') | list == ['True']
+      - pipeline.childReferences | map(attribute='pipelineTaskName') | sort == ['prepare', 'verify']
+    fail_msg: '{{ pipeline.conditions | map(attribute="message") | list }}'
+  vars:
+    pipeline: '{{ (tekton_run.stdout | from_json).status }}'
+- name: Record verified pipeline execution
+  ansible.builtin.set_fact:
+    certification_completed_checks: '{{ certification_completed_checks | default([]) + ["Tekton passes a result between two successful tasks"] }}'

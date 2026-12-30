@@ -1,0 +1,65 @@
+---
+- name: Verify one installed CNPE tool
+  hosts: '{{ control_plane_hosts }}[0]'
+  become: true
+  gather_facts: '{{ ci_tool | default("") in ["traefik", "backstage"] }}'
+  gather_subset: ['!all', network]
+  vars_files:
+    - ../setup/vars/common.yml
+  vars:
+    exercises:
+      tekton: tekton
+      workflows: workflows
+      events: events
+      rollouts: rollouts
+      flagger: flagger
+      kyverno: kca
+      gatekeeper: gatekeeper
+      opa: opa
+      storage: storage_routes
+      traefik: storage_routes
+      backstage: cba
+      crossplane: crossplane
+      monitoring: pca
+      otel: otca
+      opencost: opencost
+      istio: ica
+      bookinfo: ica
+      linkerd: linkerd
+  tasks:
+    - name: Require one supported exercise
+      ansible.builtin.assert:
+        that: ci_tool | default('') in exercises
+        fail_msg: 'Use -e ci_tool=NAME with one of {{ exercises | join(", ") }}.'
+    - name: Use credentials from the selected control plane
+      ansible.builtin.include_tasks: ../setup/tasks/controller_access.yml
+    - name: Run the exercise from the controller
+      delegate_to: localhost
+      become: false
+      environment:
+        KUBECONFIG: '{{ controller_kubeconfig }}'
+      block:
+        - name: Create a namespace for this run
+          when: ci_tool not in ["opa", "opencost"]
+          ansible.builtin.command:
+            argv: [kubectl, create, -f, '-', -o, 'jsonpath={.metadata.name}']
+            stdin: '{{ {"apiVersion":"v1", "kind":"Namespace", "metadata":{"generateName":"cnpe-" ~ ci_tool ~ "-"}} | to_json }}'
+          register: ci_namespace
+          changed_when: true
+        - name: Verify the selected exercise
+          vars:
+            test_namespace: '{{ ci_namespace.stdout }}'
+            verify_routes: '{{ ci_tool != "storage" }}'
+            certification_addons: ['{{ ci_tool }}']
+          block:
+            - name: Run the selected functional test
+              ansible.builtin.include_tasks:
+                file: 'tasks/{{ exercises[ci_tool] }}.yml'
+            - name: Show the completed checks
+              ansible.builtin.debug:
+                var: certification_completed_checks
+          always:
+            - name: Remove only this exercise namespace
+              ansible.builtin.command: kubectl delete namespace {{ test_namespace }} --timeout=120s
+              changed_when: true
+              when: not ansible_check_mode and ci_namespace is changed

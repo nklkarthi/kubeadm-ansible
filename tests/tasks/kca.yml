@@ -6,24 +6,22 @@
       apiVersion: v1
       kind: List
       items:
-        - apiVersion: kyverno.io/v1
-          kind: Policy
+        - apiVersion: policies.kyverno.io/v1
+          kind: NamespacedMutatingPolicy
           metadata:
             name: add-training-label
             namespace: "{{ test_namespace }}"
           spec:
-            background: false
-            rules:
-              - name: add-label
-                match:
-                  any:
-                    - resources:
-                        kinds: [ConfigMap]
-                mutate:
-                  patchStrategicMerge:
-                    metadata:
-                      labels:
-                        training: enabled
+            matchConstraints:
+              resourceRules:
+                - apiGroups: [""]
+                  apiVersions: [v1]
+                  operations: [CREATE]
+                  resources: [configmaps]
+            mutations:
+              - patchType: ApplyConfiguration
+                applyConfiguration:
+                  expression: 'Object{metadata: Object.metadata{labels: {"training": "enabled"}}}'
         - apiVersion: policies.kyverno.io/v1
           kind: NamespacedValidatingPolicy
           metadata:
@@ -41,7 +39,10 @@
               - expression: object.metadata.name != 'blocked-config'
                 message: The training policy denies blocked-config.
 - name: Wait for policy admission readiness
-  ansible.builtin.command: kubectl wait namespacedvalidatingpolicy/protect-training-config -n {{ test_namespace }} --for=jsonpath={.status.conditionStatus.ready}=true --timeout=180s
+  ansible.builtin.command: kubectl wait {{ item }} -n {{ test_namespace }} --for=jsonpath={.status.conditionStatus.ready}=true --timeout=180s
+  loop:
+    - namespacedmutatingpolicy/add-training-label
+    - namespacedvalidatingpolicy/protect-training-config
   changed_when: false
 - name: Create an allowed configuration through the admission webhooks
   ansible.builtin.command: kubectl create configmap allowed-config -n {{ test_namespace }} --from-literal=message=training

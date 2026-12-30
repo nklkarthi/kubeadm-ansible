@@ -1,0 +1,74 @@
+---
+- name: Choose a distinct constraint kind for this run
+  ansible.builtin.set_fact:
+    practice_kind: 'CnpePractice{{ test_namespace.split("-") | last }}'
+- name: Create the Rego constraint template without replacing existing templates
+  ansible.builtin.command:
+    argv: [kubectl, create, -f, '-']
+    stdin: |
+      apiVersion: templates.gatekeeper.sh/v1
+      kind: ConstraintTemplate
+      metadata:
+        name: {{ practice_kind | lower }}
+      spec:
+        crd:
+          spec:
+            names:
+              kind: {{ practice_kind }}
+        targets:
+          - target: admission.k8s.gatekeeper.sh
+            code:
+              - engine: Rego
+                source:
+                  version: "v1"
+                  rego: |
+                    package cnpe
+                    violation contains {"msg": "Only the practice environment is allowed"} if {
+                      object.get(input.review.object, ["data", "environment"], "") != "practice"
+                    }
+  changed_when: true
+- name: Test the isolated constraint through admission
+  vars:
+    practice_resource: '{{ practice_kind | lower }}.constraints.gatekeeper.sh'
+  block:
+    - name: Wait for Gatekeeper to create the constraint API
+      ansible.builtin.command: kubectl wait constrainttemplate/{{ practice_kind | lower }} --for=jsonpath={.status.created}=true --timeout=120s
+      register: practice_api
+      changed_when: false
+    - name: Restrict ConfigMaps only in this exercise namespace
+      ansible.builtin.include_tasks: ../../setup/tasks/apply_manifest.yml
+      vars:
+        manifest_definition:
+          apiVersion: constraints.gatekeeper.sh/v1beta1
+          kind: '{{ practice_kind }}'
+          metadata: {name: practice-only}
+          spec:
+            enforcementAction: deny
+            match:
+              namespaces: ['{{ test_namespace }}']
+              kinds: [{apiGroups: [''], kinds: [ConfigMap]}]
+    - name: Require an explicit policy rejection once the constraint propagates
+      ansible.builtin.command: kubectl -n {{ test_namespace }} create configmap blocked --from-literal=environment=production --dry-run=server
+      register: gatekeeper_denial
+      changed_when: false
+      failed_when: false
+      until: gatekeeper_denial.rc != 0 and 'Only the practice environment is allowed' in gatekeeper_denial.stderr
+      retries: 20
+      delay: 2
+    - name: Admit a practice ConfigMap with the constraint active
+      ansible.builtin.command: kubectl -n {{ test_namespace }} create configmap allowed --from-literal=environment=practice
+      changed_when: true
+    - name: Record verified Gatekeeper behavior
+      ansible.builtin.set_fact:
+        certification_completed_checks:
+          - Gatekeeper rejected production and admitted practice in the selected namespace.
+  always:
+    - name: Remove the exercise constraint before deleting its API
+      ansible.builtin.command: kubectl delete {{ practice_resource }} practice-only --ignore-not-found --timeout=90s
+      register: practice_deleted
+      changed_when: "'deleted' in practice_deleted.stdout"
+      when: not ansible_check_mode and practice_api.rc | default(1) == 0
+    - name: Remove the template created for this run
+      ansible.builtin.command: kubectl delete constrainttemplate {{ practice_kind | lower }} --timeout=90s
+      changed_when: true
+      when: not ansible_check_mode

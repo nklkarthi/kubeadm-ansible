@@ -5,6 +5,7 @@
   gather_facts: false
   vars_files:
     - ../setup/vars/common.yml
+    - ../setup/vars/cnpe_tools.yml
   vars:
     addon_namespace: lab-argo
     manifest_source_namespace: argocd
@@ -28,6 +29,9 @@
               containers:
                 - name: server
                   image: example/server:1
+                  readinessProbe:
+                    exec: {command: [check-ready]}
+                    timeoutSeconds: 1
                   args:
                     - --secure
                     - --kubelet-insecure-tls
@@ -63,6 +67,9 @@
               memory: 64Mi
             limits:
               memory: 256Mi
+        container_overrides:
+          server:
+            readinessProbe: {timeoutSeconds: 5}
     cloud_config:
       apiVersion: v1
       kind: Config
@@ -105,9 +112,44 @@
       ansible.builtin.assert:
         that:
           - query('ansible.builtin.fileglob', repository_root ~ '/profiles/certifications/*.yml') | map('basename') | map('regex_replace', '\.yml$', '') | sort == supported_certifications | sort
-          - query('ansible.builtin.fileglob', repository_root ~ '/setup/tasks/addons/*.yml') | map('basename') | map('regex_replace', '\.yml$', '') | sort == native_stack_components | sort
+          - file_components | difference(['catalog']) | union(cnpe_tool_catalog.keys() | list) | sort == native_stack_components | sort
+          - file_components | intersect(cnpe_tool_catalog.keys() | list) | length == 0
           - >-
             (lookup('ansible.builtin.file', repository_root ~ '/scripts/hyperv_setup.ps1') | split('\n') | select('search', 'ValidateScript') | first | regex_findall("'([a-z]+)'") | sort) == supported_certifications | sort
+      vars:
+        file_components: '{{ query("ansible.builtin.fileglob", repository_root ~ "/setup/tasks/addons/*.yml") | map("basename")
+          | map("splitext") | map("first") | list }}'
+    - name: Keep an unqualified Pluralsight run small and use the cloud browser ports
+      ansible.builtin.assert:
+        that:
+          - cnpe_effective_components == ['metrics']
+          - lab_nodeports.argocd_https == 30080
+          - lab_nodeports.argo_workflows == 30082
+          - lab_nodeports.backstage == 30087
+          - lab_nodeports.traefik_http == 30000
+      vars:
+        lab_environment: pluralsight
+    - name: Keep the persistent developer portal independent of monitoring and GitOps
+      ansible.builtin.assert:
+        that: cnpe_effective_components == ['backstage', 'storage']
+      vars:
+        cnpe_components: [backstage]
+    - name: Keep temporary Istio canaries independent of the full monitoring stack
+      ansible.builtin.assert:
+        that:
+          - cnpe_effective_components == ['flagger', 'istio']
+          - cnpe_istio_prometheus
+      vars:
+        cnpe_components: [flagger]
+        cnpe_persist_data: false
+    - name: Require CNPE tool dependencies without selecting host mutations
+      ansible.builtin.assert:
+        that:
+          - cnpe_effective_components | difference(['flagger', 'opencost', 'jaeger', 'argocd', 'monitoring', 'storage', 'linkerd']) | length == 0
+          - cnpe_effective_components | length == 7
+      vars:
+        cnpe_components: [flagger, opencost, jaeger]
+        cnpe_flagger_provider: linkerd
     - name: Verify lifecycle selection without creating or stopping VMs
       ansible.builtin.include_tasks: tasks/vagrant_lifecycle.yml
       loop:
@@ -162,8 +204,18 @@
           - manifest_objects[1].metadata.namespace == 'argocd'
           - rendered['items'][1].spec.template.spec.containers[0].resources.requests.cpu == '25m'
           - rendered['items'][1].spec.template.spec.containers[0].image == 'example/server:1'
+          - rendered['items'][1].spec.template.spec.containers[0].readinessProbe.timeoutSeconds == 5
+          - rendered['items'][1].spec.template.spec.containers[0].readinessProbe.exec.command == ['check-ready']
           - rendered['items'][1].spec.template.spec.initContainers[0].env[0].valueFrom.fieldRef.apiVersion
             == 'v1'
+    - name: Change only the selected image prefix and preserve the version
+      vars:
+        manifest_image_mirror: {source: 'example/server', target: 'mirror/server'}
+        mirrored: '{{ lookup("ansible.builtin.template", playbook_dir ~ "/../setup/templates/manifest-list.json.j2") | from_json }}'
+      ansible.builtin.assert:
+        that:
+          - mirrored['items'][1].spec.template.spec.containers[0].image == 'mirror/server:1'
+          - mirrored['items'][1].spec.template.spec.initContainers[0].image == 'example/init:1'
     - name: Create an isolated test directory
       ansible.builtin.tempfile:
         state: directory
@@ -227,6 +279,25 @@
               - public_config.clusters[2].cluster.server == 'https://lab.example:6443'
               - public_config.clusters[2].cluster['tls-server-name'] == 'lab.example'
               - public_config.clusters[2].cluster['certificate-authority-data'] == 'bGFiLWNh'
+        - name: Stage Helm credentials through the production task file
+          ansible.builtin.include_tasks: ../setup/tasks/controller_access.yml
+          vars:
+            repository_root: '{{ test_directory.path }}'
+            controller_admin_kubeconfig_path: '{{ test_directory.path }}/fetched'
+            local_kube_api_server: https://lab.example:6443
+        - name: Inspect the staged credential file
+          ansible.builtin.stat:
+            path: '{{ controller_kubeconfig }}'
+          register: staged_credential_file
+        - name: Require the Helm and kubectl endpoints and trust settings to agree
+          ansible.builtin.assert:
+            that:
+              - staged_credential_file.stat.mode == '0600'
+              - staged_credentials.clusters[0].cluster == public_config.clusters[2].cluster
+              - staged_credentials.users == lab_config.users
+              - staged_credentials.contexts == lab_config.contexts
+          vars:
+            staged_credentials: '{{ lookup("ansible.builtin.file", controller_kubeconfig) | from_yaml }}'
         - name: Write a runtime fixture with unrelated imports and settings
           ansible.builtin.copy:
             dest: '{{ test_directory.path }}/containerd.toml'
