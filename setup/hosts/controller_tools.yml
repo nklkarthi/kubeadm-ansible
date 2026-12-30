@@ -6,37 +6,10 @@
   gather_subset: [min]
   vars_files:
     - ../vars/common.yml
+    - ../vars/controller_clients.yml
   vars:
     controller_default_brew: '{{ "/home/linuxbrew/.linuxbrew/bin/brew" if ansible_facts.system == "Linux" else ("/opt/homebrew/bin/brew" if ansible_facts.architecture in ["arm64", "aarch64"] else "/usr/local/bin/brew") }}'
     controller_brew_binary: '{{ controller_brew_on_path.stdout | trim if controller_brew_on_path.rc == 0 else controller_default_brew }}'
-    controller_required_tools: >-
-      {{ [{"formula": "kubernetes-cli", "command": "kubectl", "version": tool_versions.kubectl, "version_args": ["version", "--client", "--output=json"]},
-          {"formula": "helm", "command": "helm", "version": tool_versions.helm, "version_args": ["version", "--short"]},
-          {"formula": "crane", "command": "crane", "version": tool_versions.crane, "version_args": ["version"]}]
-         + ([{"formula": "argocd", "command": "argocd", "version": tool_versions.argocd, "version_args": ["version", "--client", "--short"]}]
-            if 'argocd' in certification_addons | default([]) else [])
-         + ([{"formula": "kustomize", "command": "kustomize", "version": tool_versions.kustomize, "version_args": ["version"]}]
-            if certification | default('') in ['cka', 'ckad', 'cks', 'cnpe'] or 'argocd' in certification_addons | default([]) else [])
-         + ([{"formula": "argo", "command": "argo", "version": tool_versions.argo_workflows, "version_args": ["version", "--short"]}]
-            if 'workflows' in certification_addons | default([]) else [])
-         + ([{"formula": "argoproj/tap/kubectl-argo-rollouts", "command": "kubectl-argo-rollouts", "version": tool_versions.argo_rollouts_cli, "version_args": ["version", "--short"]}]
-            if 'rollouts' in certification_addons | default([]) else [])
-         + ([{"formula": "istioctl", "command": "istioctl", "version": tool_versions.istio, "version_args": ["version", "--remote=false"]}]
-            if 'istio' in certification_addons | default([]) else [])
-         + ([{"formula": "crossplane", "command": "crossplane", "version": tool_versions.crossplane_cli, "version_args": ["version", "--client"]}]
-            if 'crossplane' in certification_addons | default([]) else [])
-         + ([{"formula": "node@24", "command": "node", "version": tool_versions.node, "version_args": ["--version"]}]
-            if 'backstage' in certification_addons | default([]) else [])
-         + ([{"formula": "kyverno", "command": "kyverno", "version": tool_versions.kyverno, "version_args": ["version"]}]
-            if 'kyverno' in certification_addons | default([]) else [])
-         + ([{"formula": "cilium-cli", "command": "cilium", "version": tool_versions.cilium_cli, "version_args": ["version", "--client"]},
-             {"formula": "hubble", "command": "hubble", "version": tool_versions.hubble_cli, "version_args": ["version"]}]
-            if cni_plugin | default('calico') == 'cilium' else [])
-         + ([{"formula": "syft", "command": "syft", "version": tool_versions.syft, "version_args": ["version"]},
-             {"formula": "cosign", "command": "cosign", "version": tool_versions.cosign, "version_args": ["version", "--json"]},
-             {"formula": "trivy", "command": "trivy", "version": tool_versions.trivy, "version_args": ["--version"]},
-             {"formula": "kube-linter", "command": "kube-linter", "version": tool_versions.kube_linter, "version_args": ["version"]}]
-            if controller_supply_chain_tools | default(false) | bool else []) }}
   environment:
     HOMEBREW_NO_AUTO_UPDATE: '1'
   tasks:
@@ -62,12 +35,12 @@
         argv: ['{{ controller_brew_binary }}', tap]
       register: controller_brew_taps
       changed_when: false
-      when: "'rollouts' in certification_addons | default([])"
+      when: "'rollouts' in controller_addons"
     - name: Add the official Argo client tap when required
       ansible.builtin.command:
         argv: ['{{ controller_brew_binary }}', tap, argoproj/tap]
       changed_when: true
-      when: "'rollouts' in certification_addons | default([]) and 'argoproj/tap' not in controller_brew_taps.stdout_lines"
+      when: "'rollouts' in controller_addons and 'argoproj/tap' not in controller_brew_taps.stdout_lines"
     - name: Inspect only the packages required by this certification
       ansible.builtin.command:
         argv: ['{{ controller_brew_binary }}', list, --formula, --versions, '{{ item.formula }}']
@@ -91,10 +64,23 @@
         argv: ['{{ controller_brew_binary }}', link, --force, node@24]
       register: controller_node_links
       changed_when: "controller_node_links.stdout is search('[1-9][0-9]* symlinks created')"
-      when: "'backstage' in certification_addons | default([])"
-    - name: Verify package-managed clients against the accepted versions
+      when: "'backstage' in controller_addons"
+    # Homebrew's gator reports "devel" and tkn can report the previous patch.
+    - name: Verify the installed release for clients with incomplete build metadata
       ansible.builtin.command:
-        argv: '{{ [controller_brew_prefix.stdout ~ "/bin/" ~ item.command] + item.version_args }}'
+        argv: [which, '{{ item.command }}']
+      loop: '{{ controller_required_tools | selectattr("brew_version", "defined") | list }}'
+      loop_control:
+        label: '{{ item.formula }}'
+      register: controller_formula_path
+      changed_when: false
+      failed_when: >-
+        controller_formula_path.rc != 0 or
+        ('/' ~ item.formula ~ '/' ~ (item.version | regex_replace('^v', '')) ~ '/') not in
+        (controller_formula_path.stdout | realpath | regex_replace('_[0-9]+/bin/', '/bin/'))
+    - name: Verify the clients available on the interactive PATH
+      ansible.builtin.command:
+        argv: '{{ [item.command] + item.version_args }}'
       vars:
         accepted: '{{ [item.version | regex_replace("^v", "")] + controller_alternate_versions.get(item.command, []) }}'
       loop: '{{ controller_required_tools }}'
@@ -104,7 +90,8 @@
       changed_when: false
       failed_when: >-
         controller_package_version.rc != 0 or
-        controller_package_version.stdout is not search('(?<![0-9])(' ~ (accepted | map('regex_escape') | join('|')) ~ ')(?![0-9])')
+        (not item.brew_version | default(false) and
+        controller_package_version.stdout is not search('(?<![0-9])(' ~ (accepted | map('regex_escape') | join('|')) ~ ')(?![0-9])'))
     - name: Require kubectl to be within one minor of the selected API server
       ansible.builtin.assert:
         that: (client.minor | int - target.split('.')[1] | int) | abs <= 1
@@ -112,19 +99,13 @@
       vars:
         client: '{{ ((controller_package_version.results | selectattr("item.command", "equalto", "kubectl") | first).stdout | from_json).clientVersion }}'
         target: '{{ k8s_version | default(tool_versions.kubernetes_minor) }}'
-    - name: Select the verified package-managed binary paths
-      ansible.builtin.set_fact:
-        controller_binaries: '{{ controller_binaries | default({}) | combine({item.command: controller_brew_prefix.stdout ~ "/bin/" ~ item.command}) }}'
-      loop: '{{ controller_required_tools }}'
-      loop_control:
-        label: '{{ item.command }}'
     - name: Prepare the matching Backstage JavaScript package manager
       ansible.builtin.include_tasks:
         file: ../tasks/controller_javascript.yml
         apply:
           environment:
             PATH: '{{ controller_brew_prefix.stdout }}/bin:{{ lookup("ansible.builtin.env", "PATH") }}'
-      when: "'backstage' in certification_addons | default([])"
+      when: "'backstage' in controller_addons"
     - name: Record that the selected controller tools are available
       ansible.builtin.set_fact:
         controller_tools_ready: true

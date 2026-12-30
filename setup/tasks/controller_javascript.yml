@@ -43,6 +43,3 @@
   register: controller_javascript_version
   changed_when: false
   failed_when: controller_javascript_version.rc != 0 or controller_javascript_version.stdout | trim not in [item.version] + controller_alternate_versions.get(item.command, [])
-- name: Record the verified package-manager paths
-  ansible.builtin.set_fact:
-    controller_binaries: '{{ controller_binaries | combine({"corepack": controller_brew_prefix.stdout ~ "/bin/corepack", "yarn": controller_brew_prefix.stdout ~ "/bin/yarn"}) }}'

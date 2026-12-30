@@ -6,6 +6,7 @@
   vars_files:
     - ../setup/vars/common.yml
     - ../setup/vars/cnpe_tools.yml
+    - ../setup/vars/controller_clients.yml
   vars:
     addon_namespace: lab-argo
     manifest_source_namespace: argocd
@@ -129,6 +130,32 @@
           - lab_nodeports.traefik_http == 30000
       vars:
         lab_environment: pluralsight
+    - name: Check controller selection and read commands without contacting a cluster
+      ansible.builtin.assert:
+        that:
+          - commands | sort == item.expected | sort
+          - commands | unique | length == commands | length
+          - controller_client_groups | intersect(controller_cluster_checks.keys() | list) | sort == item.probes | sort
+      vars:
+        commands: '{{ controller_required_tools | map(attribute="command") | list }}'
+        lab_environment: pluralsight
+        cnpe_components: '{{ item.selection }}'
+      loop:
+        - selection: [metrics]
+          expected: [kubectl, helm, kustomize, yq]
+          probes: [base]
+        - selection: [tekton, crossplane, rollouts, workflows, flux]
+          expected: [kubectl, helm, kustomize, yq, tkn, crossplane, kubectl-argo-rollouts, argo, flux]
+          probes: [base, tekton, crossplane, rollouts, workflows, flux]
+        - selection: [flagger, opencost, opa, gatekeeper, kyverno, linkerd]
+          expected: [kubectl, helm, kustomize, yq, istioctl, argocd, promtool, opa, gator, kyverno, linkerd]
+          probes: [base, istio, linkerd]
+    - name: Include the Cilium and Hubble clients for the CCA topology
+      ansible.builtin.assert:
+        that: controller_required_tools | map(attribute='command') | sort == ['cilium', 'crane', 'helm', 'hubble', 'kubectl']
+      vars:
+        cni_plugin: cilium
+        controller_image_cache: true
     - name: Keep the persistent developer portal independent of monitoring and GitOps
       ansible.builtin.assert:
         that: cnpe_effective_components == ['backstage', 'storage']
