@@ -92,18 +92,26 @@
       register: controller_node_links
       changed_when: "controller_node_links.stdout is search('[1-9][0-9]* symlinks created')"
       when: "'backstage' in certification_addons | default([])"
-    - name: Verify package-managed tools match the tested release pins
+    - name: Verify package-managed clients against the accepted versions
       ansible.builtin.command:
         argv: '{{ [controller_brew_prefix.stdout ~ "/bin/" ~ item.command] + item.version_args }}'
+      vars:
+        accepted: '{{ [item.version | regex_replace("^v", "")] + controller_alternate_versions.get(item.command, []) }}'
       loop: '{{ controller_required_tools }}'
       loop_control:
-        label: '{{ item.command }} {{ item.version }}'
+        label: '{{ item.command }} {{ accepted | join(" or ") }}'
       register: controller_package_version
       changed_when: false
-      failed_when: controller_package_version.rc != 0 or controller_package_version.stdout is not search('(?<![0-9])' ~ (item.version | regex_replace('^v', '') | regex_escape) ~ '(?![0-9])')
+      failed_when: >-
+        controller_package_version.rc != 0 or
+        controller_package_version.stdout is not search('(?<![0-9])(' ~ (accepted | map('regex_escape') | join('|')) ~ ')(?![0-9])')
     - name: Require kubectl to be within one minor of the selected API server
       ansible.builtin.assert:
-        that: (((tool_versions.kubectl | regex_replace('^v', '')).split('.')[1] | int) - ((k8s_version | default(tool_versions.kubernetes_minor) | regex_replace('^v', '')).split('.')[1] | int)) | abs <= 1
+        that: (client.minor | int - target.split('.')[1] | int) | abs <= 1
+        fail_msg: 'Installed kubectl {{ client.gitVersion }} must be within one minor of Kubernetes {{ target }}.'
+      vars:
+        client: '{{ ((controller_package_version.results | selectattr("item.command", "equalto", "kubectl") | first).stdout | from_json).clientVersion }}'
+        target: '{{ k8s_version | default(tool_versions.kubernetes_minor) }}'
     - name: Select the verified package-managed binary paths
       ansible.builtin.set_fact:
         controller_binaries: '{{ controller_binaries | default({}) | combine({item.command: controller_brew_prefix.stdout ~ "/bin/" ~ item.command}) }}'

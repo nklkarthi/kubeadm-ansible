@@ -21,14 +21,14 @@ tool_versions:
   crane: v0.22.1
   kubectl: v1.37.2
   argo_rollouts_cli: v1.10.0
-  crossplane_cli: v2.5.0
+  crossplane_cli: v2.5
   syft: v1.57.0
   cosign: v3.1.4
   trivy: v0.76.2
   kube_linter: v0.8.3
   kustomize: v5.8.3
   node: v24.22.2
-  corepack: '0.36.0'
+  corepack: '0.37.0'
   yarn: '4.18.0'
   argo_workflows: v4.1.6
   argo_rollouts: v1.10.2
@@ -53,6 +53,18 @@ tool_versions:
   opa: 1.23.3
   jaeger_chart: 4.21.0
   linkerd_chart: 2026.12.5
+# Additional Homebrew clients. Guest binaries, charts and manifests use tool_versions.
+controller_alternate_versions:
+  kubectl: ['1.38.0']
+  helm: ['4.3.3']
+  argocd: ['3.6.7']
+  argo: ['4.1.8']
+  istioctl: ['1.32.2']
+  node: ['24.24.0']
+  syft: ['1.58.0']
+  cosign: ['3.1.7']
+  trivy: ['0.77.0']
+  corepack: ['0.36.0']
 manifest_checksums:
   events: sha256:affaae84d8d5e5c967048815d8331b7a0b66bc0ae81f81bc47c7e0b2281ebc86
   argocd: sha256:7be23ca7d9ca3d3074dee8332f1ca92a933b990cee7c9cf22cf3843ee8c2913e

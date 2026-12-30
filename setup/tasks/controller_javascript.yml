@@ -8,7 +8,7 @@
 - name: Install the pinned JavaScript package manager through Node's package manager
   ansible.builtin.command:
     argv: ['{{ controller_brew_prefix.stdout }}/bin/npm', install, --global, --prefix, '{{ controller_brew_prefix.stdout }}', 'corepack@{{ tool_versions.corepack }}']
-  when: controller_corepack_version.rc != 0 or controller_corepack_version.stdout | trim != tool_versions.corepack
+  when: controller_corepack_version.rc != 0 or controller_corepack_version.stdout | trim not in [tool_versions.corepack] + controller_alternate_versions.corepack
   changed_when: true
 - name: Read the active default Yarn version
   ansible.builtin.command:
@@ -42,7 +42,7 @@
     label: '{{ item.command }} {{ item.version }}'
   register: controller_javascript_version
   changed_when: false
-  failed_when: controller_javascript_version.rc != 0 or controller_javascript_version.stdout | trim != item.version
+  failed_when: controller_javascript_version.rc != 0 or controller_javascript_version.stdout | trim not in [item.version] + controller_alternate_versions.get(item.command, [])
 - name: Record the verified package-manager paths
   ansible.builtin.set_fact:
     controller_binaries: '{{ controller_binaries | combine({"corepack": controller_brew_prefix.stdout ~ "/bin/corepack", "yarn": controller_brew_prefix.stdout ~ "/bin/yarn"}) }}'
