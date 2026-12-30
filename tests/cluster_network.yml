@@ -102,8 +102,6 @@
                     ports:
                       - port: 80
                         targetPort: 8080
-        - name: Prepare pending test images through the controller cache
-          ansible.builtin.include_tasks: ../setup/tasks/preload_pod_images.yml
         - name: Wait for both test pods
           ansible.builtin.command: kubectl wait pods --all -n {{ network_test_namespace }} --for=condition=Ready
             --timeout=180s

@@ -11,7 +11,7 @@
       loop: "{{ groups[cluster_hosts] }}"
       when: hostvars[item].ansible_facts.hostname is not defined
     - name: Read pods awaiting startup
-      ansible.builtin.command: kubectl get pods --all-namespaces -o json
+      ansible.builtin.command: kubectl get pods --all-namespaces --field-selector=status.phase=Pending -o json
       register: pending_image_pods
       changed_when: false
     - name: Map requested images to their scheduled guests

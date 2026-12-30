@@ -2,6 +2,7 @@
 - name: Remove expendable lab caches while preserving installed workloads
   hosts: '{{ cluster_hosts }}'
   become: true
+  gather_facts: false
   vars_files:
     - ../vars/common.yml
   tasks:
@@ -12,9 +13,25 @@
       loop:
         - /tmp/kubeadm-images
         - /tmp/calico-third-party-cni.tar
-    - name: Remove cached APT package archives
+    - name: Find downloaded packages in the APT cache
+      ansible.builtin.find:
+        paths: /var/cache/apt/archives
+        patterns: '*.deb'
+      register: cached_packages
+    - name: Check whether Ubuntu is updating packages
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+      loop: [apt-daily.service, apt-daily-upgrade.service]
+      register: apt_activity
+      changed_when: false
+      check_mode: false
+      when: cached_packages.matched > 0
+    - name: Clean cached packages only when automatic updates are idle
       ansible.builtin.apt:
         clean: true
+      when:
+        - cached_packages.matched > 0
+        - apt_activity.results | map(attribute='status.ActiveState') | difference(['inactive', 'failed']) | length == 0
     - name: Optionally prune only unused CRI images
       ansible.builtin.command: crictl rmi --prune
       when: prune_unused_images | default(false) | bool

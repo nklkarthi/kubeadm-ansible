@@ -72,6 +72,10 @@
               calico-node:
                 CALICO_IPV4POOL_CIDR: '{{ pod_network_cidr | default(''10.244.0.0/16'') }}'
                 IP_AUTODETECTION_METHOD: kubernetes-internal-ip
+          - kind: Deployment
+            name: calico-kube-controllers
+            container_overrides:
+              calico-kube-controllers: '{{ {"readinessProbe": {"timeoutSeconds": 5}} if pluralsight_lab else {} }}'
 - name: Configure Cilium with the pinned chart and selected lab features
   when: cni == 'cilium'
   ansible.builtin.include_tasks: helm_release.yml

@@ -34,7 +34,7 @@ tool_versions:
   argo_rollouts: v1.10.2
   argo_events: v1.9.11
   nats_server: 2.10.29
-  kyverno: v1.19.2
+  kyverno: v1.20.0
   backstage: 1.55.2
   backstage_chart: 2.10.2
   crossplane: 2.4.3
@@ -43,14 +43,18 @@ tool_versions:
   traefik_chart: 42.3.1
   local_path_provisioner: v0.0.37
   metallb: v0.16.2
-  kyverno_chart: 3.9.2
+  kyverno_chart: 3.10.0
   otel_chart: 0.178.2
   otel_demo_chart: 0.43.1
   otel_collector: 0.163.2
   otel_telemetrygen: v0.165.0
   gateway_api: v1.6.3
   podinfo: 6.17.0
+  opa: 1.23.3
+  jaeger_chart: 4.21.0
+  linkerd_chart: 2026.12.5
 manifest_checksums:
+  events: sha256:affaae84d8d5e5c967048815d8331b7a0b66bc0ae81f81bc47c7e0b2281ebc86
   argocd: sha256:7be23ca7d9ca3d3074dee8332f1ca92a933b990cee7c9cf22cf3843ee8c2913e
   workflows: sha256:d25ba490170e35002b746878233d1310c3fad2f648735e85fa8671366a29dee8
   rollouts: sha256:b8280994791eaee7eb91c8b84450efcc6e0292fca5aafc18c1b0ebc5d18dbefe
@@ -64,9 +68,10 @@ falco_rule_checksums:
   falco_rules.yaml: sha256:30a1a60263ab97650c851011468da03b17fc0096a7cfa3b6686eba5de73b865b
   falco-incubating_rules.yaml: sha256:47bf87041e2f39ca336e7acf1ae4e6183771a92e81031f367d01f2b49cabe1ac
   falco-sandbox_rules.yaml: sha256:f05ad34f07c43930932ea6dd84c08a37bc8e5ba9f88901ca091ff1b52b3f33d3
+pluralsight_lab: '{{ lab_environment | default("") == "pluralsight" }}'
 lab_nodeports:
   argocd_http: 30080
-  argocd_https: 30443
+  argocd_https: '{{ 30080 if pluralsight_lab else 30443 }}'
   alertmanager: 30081
   rancher_http: 30082
   rancher_https: 30083
@@ -75,15 +80,15 @@ lab_nodeports:
   grafana: 30086
   istio_http: 30088
   istio_https: 30444
-  istio_prometheus: 30092
+  istio_prometheus: '{{ 30085 if pluralsight_lab else 30092 }}'
   istio_grafana: 30093
   istio_jaeger: 30094
   istio_kiali: 30095
-  traefik_http: 30090
+  traefik_http: '{{ 30000 if pluralsight_lab else 30090 }}'
   traefik_https: 30490
-  backstage: 30097
+  backstage: '{{ 30087 if pluralsight_lab else 30097 }}'
   otel_http: 30418
-  argo_workflows: 30100
+  argo_workflows: '{{ 30082 if pluralsight_lab else 30100 }}'
   hubble_ui: 30098
 cluster_hosts: cluster_nodes
 control_plane_hosts: control_plane
@@ -91,8 +96,47 @@ worker_hosts: worker_nodes
 linux_certifications: [lfcs, lfca]
 supported_certifications: [kcna, kcsa, cka, ckad, cks, pca, ica, cca, capa, cgoa, cba, otca, kca, cnpa, cnpe, lfcs, lfca]
 kubernetes_certifications: '{{ supported_certifications | difference(linux_certifications) }}'
-native_stack_components: [audit, storage, traefik, metallb, workflows, rollouts, events, otel, kyverno, backstage, crossplane]
+native_stack_components:
+  - storage
+  - audit
+  - traefik
+  - metallb
+  - workflows
+  - rollouts
+  - events
+  - flux
+  - tekton
+  - jaeger
+  - otel
+  - kyverno
+  - opa
+  - gatekeeper
+  - crossplane
+  - backstage
+  - opencost
+  - linkerd
+  - flagger
 playbook_components: [apparmor, gvisor, falco, metrics, kube_bench, argocd, istio, bookinfo, monitoring]
+cnpe_default_components: [metrics]
+cnpe_available_components: >-
+  {{ (native_stack_components | difference(['audit', 'metallb'])) + ['metrics', 'argocd', 'monitoring', 'istio', 'bookinfo'] }}
+cnpe_selected_components: '{{ cnpe_components | default(cnpe_default_components) }}'
+cnpe_flagger_provider: istio
+cnpe_istio_prometheus: >-
+  {{ 'flagger' in cnpe_selected_components and cnpe_flagger_provider == 'istio'
+  and not cnpe_persist_data | default(true) | bool
+  and cnpe_selected_components | intersect(['monitoring', 'opencost']) | length == 0 }}
+cnpe_monitoring_dependency: >-
+  {{ not cnpe_istio_prometheus and cnpe_selected_components | intersect(['opencost', 'monitoring', 'flagger']) | length > 0 }}
+cnpe_effective_components: >-
+  {{ (cnpe_selected_components + (['argocd', 'monitoring'] if cnpe_monitoring_dependency | bool else [])
+  + (['storage'] if cnpe_persist_data | default(true) | bool
+  and (cnpe_monitoring_dependency | bool or cnpe_selected_components | intersect(['backstage', 'jaeger']) | length > 0) else [])
+  + ([cnpe_flagger_provider] if 'flagger' in cnpe_selected_components and cnpe_flagger_provider != 'kubernetes' else [])
+  + (['istio'] if 'bookinfo' in cnpe_selected_components else [])) | unique | list }}
+cnpe_prometheus_service: kube-prometheus-stack-prometheus
+cnpe_prometheus_namespace: monitoring
+cnpe_prometheus_port: 9090
 vagrant_provider: '{{ "hyperv" if lookup("ansible.builtin.env", "WSL_DISTRO_NAME") | length > 0 else "virtualbox" }}'
 vagrant_managed_nodes: [master, worker-01, worker-02, ha-01, ha-02, mesh-01, lfcs, lfca]
 cilium_lab_mesh_clusters:
@@ -103,6 +147,10 @@ cilium_lab_mesh_clusters:
     ips: [192.168.101.39]
     port: 32379
 lab_access_host: '{{ hostvars[groups[control_plane_hosts][0]].ansible_host | default(groups[control_plane_hosts][0]) }}'
+test_service_host: >-
+  {{ hostvars[inventory_hostname].node_ip | default(hostvars[inventory_hostname].ansible_facts.default_ipv4.address)
+  if pluralsight_lab else lab_access_host }}
+test_service_probe_host: '{{ inventory_hostname if pluralsight_lab else "localhost" }}'
 local_kube_api_server: '{{ "https://" ~ lab_access_host ~ ":6443" if lab_environment | default("") == "pluralsight" else "" }}'
 repository_root: '{{ ansible_config_file | dirname }}'
 helm_binary: '{{ hostvars.localhost.controller_binaries.helm | default("helm") }}'
@@ -125,8 +173,8 @@ helm_chart_sources:
     url: https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-demo-0.43.1/opentelemetry-demo-0.43.1.tgz
     checksum: sha256:6a13f88093fa434b284cd51e0b5d07111a3240ec965959768d5ae0659df9623f
   kyverno:
-    url: https://kyverno.github.io/kyverno/kyverno-3.9.2.tgz
-    checksum: sha256:f6fe7184544d5e2ee33a77808c09e67aa603ce6560cc197038fde31d727c861e
+    url: https://kyverno.github.io/kyverno/kyverno-{{ tool_versions.kyverno_chart }}.tgz
+    checksum: sha256:55961392dc0821eb367323f0e9585c061dd4407ef7ada921bd56ea1642c2a301
   backstage:
     url: https://github.com/backstage/charts/releases/download/backstage-2.10.2/backstage-2.10.2.tgz
     checksum: sha256:ca5b5ff9f0a078189f0365275ebf5b845f05fb69d446a9e626edbcd96dca2b17
@@ -136,3 +184,12 @@ helm_chart_sources:
   traefik:
     url: https://traefik.github.io/charts/traefik/traefik-42.3.1.tgz
     checksum: sha256:984969e5f6959bfc410e74e07d4062e76cbd7af0b5df1abae60e5e64d6218dcd
+  jaeger:
+    url: https://github.com/jaegertracing/helm-charts/releases/download/jaeger-4.21.0/jaeger-4.21.0.tgz
+    checksum: sha256:ac25937728770a86311ad6a5b1a95f008dd8f3cc1ae80d32cb49c0f880f5e81f
+  linkerd_crds:
+    url: https://helm.linkerd.io/edge/linkerd-crds-2026.12.5.tgz
+    checksum: sha256:f405180122b370ca8ac54653836030ccf0b6bd06869c10758ad57c2d1f3c0c8c
+  linkerd:
+    url: https://helm.linkerd.io/edge/linkerd-control-plane-2026.12.5.tgz
+    checksum: sha256:b22f195f5985fba81236f3f93ca7605f235f0e35861095dfd806ce23d91aeaee

@@ -38,3 +38,4 @@
         owner: "{{ download_spec.owner | default(omit) }}"
         group: "{{ download_spec.group | default(omit) }}"
       notify: "{{ download_notify | default([]) }}"
+      when: not download_spec.controller_only | default(false) | bool

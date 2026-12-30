@@ -17,13 +17,14 @@
       {%- set resource.value = resource.value | combine({'subjects': subjects.items}) -%}
     {%- endif -%}
   {%- endif -%}
-  {%- for patch in manifest_patches | default([]) -%}
+  {%- for patch in effective_manifest_patches | default(manifest_patches | default([])) -%}
     {%- if original.kind == patch.kind and original.metadata.name == patch.name -%}
       {%- set resource.value = resource.value | combine(patch.value | default({}), recursive=true) -%}
-      {%- if patch.container_env is defined or patch.container_args is defined or patch.container_resources is defined -%}
+      {%- if patch.container_env is defined or patch.container_args is defined or patch.container_resources is defined or patch.container_overrides is defined -%}
         {%- set containers = namespace(items=[]) -%}
         {%- for base_container in resource.value.spec.template.spec.containers -%}
-          {%- set container = namespace(value=base_container) -%}
+          {%- set override = (patch.container_overrides | default({})).get(base_container.name, {}) -%}
+          {%- set container = namespace(value=base_container | combine(override, recursive=true)) -%}
           {%- if base_container.name in patch.container_resources | default({}) -%}
             {%- set container.value = container.value | combine({'resources': patch.container_resources[base_container.name]}) -%}
           {%- endif -%}
@@ -64,6 +65,9 @@
             {%- set environment.items = environment.items + [variable] -%}
           {%- endfor -%}
           {%- set updated = container | combine({'env': environment.items}) if container.env is defined else container -%}
+          {%- if manifest_image_mirror is defined and updated.image.startswith(manifest_image_mirror.source) -%}
+            {%- set updated = updated | combine({'image': updated.image | replace(manifest_image_mirror.source, manifest_image_mirror.target, 1)}) -%}
+          {%- endif -%}
           {%- set normalized.items = normalized.items + [updated] -%}
         {%- endfor -%}
         {%- set resource.value = resource.value | combine({'spec': {'template': {'spec': {group: normalized.items}}}}, recursive=true) -%}

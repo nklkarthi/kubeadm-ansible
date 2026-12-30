@@ -80,23 +80,20 @@
     - name: Require the expected node count and Kubernetes minor
       ansible.builtin.assert:
         that:
-          - (verified_nodes.stdout | from_json)['items'] | length == groups[cluster_hosts] | length
-          - item.status.nodeInfo.kubeletVersion is match('^' ~ (k8s_version | default(tool_versions.kubernetes_minor)
-            | regex_escape) ~ '\.')
-        fail_msg: The registered nodes differ from the selected inventory or Kubernetes minor.
-      loop: '{{ (verified_nodes.stdout | from_json)[''items''] }}'
-      loop_control:
-        label: '{{ item.metadata.name }}'
+          - node_versions | length == groups[cluster_hosts] | length
+          - node_versions | reject('match', expected_minor) | list | length == 0
+        fail_msg: 'Unexpected node count or kubelet versions for this inventory ({{ node_versions | join(", ") }}).'
+      vars:
+        node_versions: '{{ (verified_nodes.stdout | from_json)["items"] | map(attribute="status.nodeInfo.kubeletVersion") | list }}'
+        expected_minor: '^{{ k8s_version | default(tool_versions.kubernetes_minor) | regex_escape }}\.'
     - name: Read each active kubelet configuration
       ansible.builtin.command:
         argv:
           - kubectl
           - get
           - --raw
-          - /api/v1/nodes/{{ item.metadata.name }}/proxy/configz
-      loop: '{{ (verified_nodes.stdout | from_json)[''items''] }}'
-      loop_control:
-        label: '{{ item.metadata.name }}'
+          - /api/v1/nodes/{{ item }}/proxy/configz
+      loop: '{{ (verified_nodes.stdout | from_json)["items"] | map(attribute="metadata.name") | list }}'
       register: verified_kubelets
       changed_when: false
       check_mode: false
@@ -107,7 +104,7 @@
         fail_msg: The kubelet must be restarted after a runtime cgroup-driver change.
       loop: '{{ verified_kubelets.results }}'
       loop_control:
-        label: '{{ item.item.metadata.name }}'
+        label: '{{ item.item }}'
     - name: Verify each inventory address and configured Kubernetes node name
       ansible.builtin.assert:
         that:
@@ -124,29 +121,12 @@
           | selectattr('status.addresses', 'contains', expected_node_address)
           | map(attribute='metadata.name') | list }}
       loop: '{{ groups[cluster_hosts] }}'
-    - name: Wait for the selected network provider
-      ansible.builtin.command:
-        argv:
-          - kubectl
-          - rollout
-          - status
-          - daemonset/{{ "cilium" if cni_plugin | default("calico") == "cilium" else "calico-node" }}
-          - -n
-          - kube-system
-          - --timeout=300s
-      changed_when: false
-      check_mode: false
-    - name: Wait for kube-proxy
-      ansible.builtin.command: kubectl rollout status daemonset/kube-proxy -n kube-system --timeout=300s
-      changed_when: false
-      check_mode: false
-    - name: Wait for Calico controllers
-      ansible.builtin.command: kubectl rollout status deployment/calico-kube-controllers -n kube-system --timeout=300s
-      changed_when: false
-      when: cni_plugin | default('calico') == 'calico'
-      check_mode: false
-    - name: Wait for cluster DNS
-      ansible.builtin.command: kubectl rollout status deployment/coredns -n kube-system --timeout=300s
+    - name: Wait for the selected network provider, kube-proxy and DNS
+      ansible.builtin.command: kubectl rollout status {{ item }} -n kube-system --timeout=300s
+      loop: >-
+        {{ (['daemonset/cilium'] if cni_plugin | default('calico') == 'cilium'
+        else ['daemonset/calico-node', 'deployment/calico-kube-controllers'])
+        + ['daemonset/kube-proxy', 'deployment/coredns'] }}
       changed_when: false
       check_mode: false
     - name: Read the DNS service

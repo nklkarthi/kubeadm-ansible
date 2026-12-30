@@ -1,30 +1,33 @@
 ---
-- name: Compare the declared Kubernetes resource
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - diff
-      - --server-side
-      - --field-manager=kubeadm-ansible
-      - -f
-      - "-"
-    stdin: "{{ manifest_definition | to_json }}"
-  register: manifest_diff
-  changed_when: false
-  failed_when: manifest_diff.rc not in [0, 1]
-  no_log: "{{ manifest_private | default(false) | bool }}"
-- name: Apply a changed Kubernetes resource
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - apply
-      - --server-side
-      - --field-manager=kubeadm-ansible
-      - -f
-      - "-"
-    stdin: "{{ manifest_definition | to_json }}"
-  when: manifest_diff.rc == 1
-  changed_when: true
-  no_log: "{{ manifest_private | default(false) | bool }}"
+- name: Reconcile the Kubernetes resource using the available admin kubeconfig
+  delegate_to: '{{ "localhost" if controller_kubeconfig is defined else groups[control_plane_hosts][0] }}'
+  become: '{{ controller_kubeconfig is not defined }}'
+  environment:
+    KUBECONFIG: '{{ controller_kubeconfig | default("/etc/kubernetes/admin.conf") }}'
+  vars:
+    kubectl_args: '{{ ["kubectl", "--request-timeout=" ~ (manifest_request_timeout | default("45s"))] }}'
+    apply_args: >-
+      {{ ["--server-side", "--field-manager=kubeadm-ansible"]
+      + (manifest_namespace_args | default([])) + ["-f", "-"] }}
+  block:
+    - name: Compare the declared Kubernetes resource
+      ansible.builtin.command:
+        argv: '{{ kubectl_args + ["diff"] + apply_args }}'
+        stdin: '{{ manifest_definition | to_json }}'
+      register: manifest_diff
+      changed_when: false
+      failed_when: manifest_diff.rc not in [0, 1]
+      no_log: '{{ manifest_private | default(false) | bool }}'
+      when: not manifest_initial_install | default(false) | bool
+    - name: Apply a new or changed Kubernetes resource
+      ansible.builtin.command:
+        argv: '{{ kubectl_args + ["apply"] + apply_args }}'
+        stdin: '{{ manifest_definition | to_json }}'
+      when: manifest_initial_install | default(false) | bool or manifest_diff.rc == 1
+      changed_when: true
+      no_log: '{{ manifest_private | default(false) | bool }}'
 - name: Prepare only images requested by the applied resources
   ansible.builtin.include_tasks: preload_pod_images.yml
+  when:
+    - controller_image_cache | default(false) | bool
+    - manifest_definition.kind not in ['Secret', 'ConfigMap', 'Service', 'ServiceAccount', 'PersistentVolumeClaim', 'Namespace']

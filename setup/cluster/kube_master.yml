@@ -120,24 +120,6 @@
       ansible.builtin.debug:
         msg: CNI installation skipped. Install your CNI manually before joining workers.
       when: cni == 'none'
-    - name: Protect the local credentials directory
-      delegate_to: localhost
-      become: false
-      ansible.builtin.file:
-        path: '{{ repository_root }}/artifacts'
-        state: directory
-        mode: '0700'
-    - name: Fetch kubeconfig to the controller checkout
-      ansible.builtin.fetch:
-        src: /etc/kubernetes/admin.conf
-        dest: '{{ repository_root }}/artifacts/kubeconfig'
-        flat: true
-    - name: Restrict local kubeconfig access
-      delegate_to: localhost
-      become: false
-      ansible.builtin.file:
-        path: '{{ repository_root }}/artifacts/kubeconfig'
-        mode: '0600'
     - name: Configure kubectl on the Ansible controller
       ansible.builtin.import_tasks: ../tasks/install_local_kubeconfig.yml
   environment:

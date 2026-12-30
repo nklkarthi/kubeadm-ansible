@@ -1,11 +1,18 @@
 ---
-- name: Ensure the add-on namespace exists
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - apply
-      - -f
-      - "-"
-    stdin: "{{ {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': addon_namespace}} | to_json }}"
-  register: namespace_apply
-  changed_when: "'created' in namespace_apply.stdout or 'configured' in namespace_apply.stdout"
+- name: Prepare the add-on namespace without changing upstream labels or annotations
+  delegate_to: '{{ "localhost" if controller_kubeconfig is defined else inventory_hostname }}'
+  become: '{{ controller_kubeconfig is not defined }}'
+  environment:
+    KUBECONFIG: '{{ controller_kubeconfig | default("/etc/kubernetes/admin.conf") }}'
+  block:
+    - name: Check whether the namespace exists
+      ansible.builtin.command:
+        argv: [kubectl, get, namespace, '{{ addon_namespace }}', --ignore-not-found, -o, name]
+      register: addon_namespace_result
+      changed_when: false
+      check_mode: false
+    - name: Create a missing namespace
+      ansible.builtin.command:
+        argv: [kubectl, create, namespace, '{{ addon_namespace }}']
+      when: addon_namespace_result.stdout | length == 0
+      changed_when: true

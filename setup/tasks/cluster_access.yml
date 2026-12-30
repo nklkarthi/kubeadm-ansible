@@ -1,21 +1,20 @@
 ---
-- name: Check control-plane credentials exist
-  ansible.builtin.stat:
-    path: /etc/kubernetes/admin.conf
-  register: admin_kubeconfig
-- name: Require an initialized control plane
-  ansible.builtin.assert:
-    that: admin_kubeconfig.stat.exists
-    fail_msg: Initialize the cluster with kube_cluster.yml before installing add-ons.
-- name: Read the Kubernetes server version
-  ansible.builtin.command: kubectl --kubeconfig=/etc/kubernetes/admin.conf version --output=json
-  register: cluster_version_result
-  changed_when: false
-  check_mode: false
-- name: Record the server version for compatibility checks
-  ansible.builtin.set_fact:
-    cluster_kubernetes_version: '{{ (cluster_version_result.stdout | from_json).serverVersion.gitVersion |
-      regex_replace(''^v'', '''') | regex_replace(''[-+].*$'', '''') }}'
+- name: Read the running Kubernetes version once for this control plane
+  when: cluster_kubernetes_version is not defined
+  block:
+    - name: Query the API using the selected cluster credentials
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, '{{ controller_kubeconfig | default("/etc/kubernetes/admin.conf") }}', version, --output=json]
+      delegate_to: '{{ "localhost" if controller_kubeconfig is defined else inventory_hostname }}'
+      become: '{{ controller_kubeconfig is not defined }}'
+      register: cluster_version_result
+      changed_when: false
+      check_mode: false
+    - name: Record the server version for compatibility checks
+      ansible.builtin.set_fact:
+        cluster_kubernetes_version: >-
+          {{ (cluster_version_result.stdout | from_json).serverVersion.gitVersion
+          | regex_replace('^v', '') | regex_replace('[-+].*$', '') }}
 - name: Check the tool's reviewed Kubernetes range
   ansible.builtin.assert:
     that:

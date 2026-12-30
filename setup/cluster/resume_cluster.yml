@@ -1,0 +1,57 @@
+---
+- name: Check trusted SSH access to the restarted Pluralsight workers
+  hosts: '{{ worker_hosts }}'
+  gather_facts: false
+  vars_files:
+    - ../vars/common.yml
+  tasks:
+    - name: Verify each worker connection before checking the control plane
+      ansible.builtin.ping:
+      throttle: 1
+      when: pluralsight_lab
+
+- name: Verify the running cluster after starting the lab servers
+  hosts: '{{ control_plane_hosts }}[0]'
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../vars/common.yml
+  tasks:
+    - name: Prepare credentials for the existing cluster
+      ansible.builtin.import_tasks: ../tasks/controller_access.yml
+    - name: Check the API and workloads from the controller
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode
+      block:
+        - name: Check control-plane readiness
+          ansible.builtin.command:
+            argv: [kubectl, --kubeconfig, '{{ controller_kubeconfig }}', --request-timeout=15s, get, --raw=/readyz]
+          changed_when: false
+        - name: Wait for the existing nodes
+          ansible.builtin.command:
+            argv: [kubectl, --kubeconfig, '{{ controller_kubeconfig }}', --request-timeout=315s, wait, nodes, --all, --for=condition=Ready, --timeout=300s]
+          changed_when: false
+        - name: Wait for pod networking and DNS after a server restart
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - --kubeconfig
+              - '{{ controller_kubeconfig }}'
+              - wait
+              - pods
+              - -n
+              - kube-system
+              - -l
+              - k8s-app in (calico-node,calico-kube-controllers,cilium,kube-proxy,kube-dns)
+              - --for=condition=Ready
+              - --timeout=300s
+          changed_when: false
+        - name: Read node, pod and volume status
+          ansible.builtin.command:
+            argv: [kubectl, --kubeconfig, '{{ controller_kubeconfig }}', --request-timeout=15s, get, 'nodes,pods,pvc', --all-namespaces]
+          register: resumed_cluster_status
+          changed_when: false
+        - name: Show the current cluster status
+          ansible.builtin.debug:
+            var: resumed_cluster_status.stdout_lines

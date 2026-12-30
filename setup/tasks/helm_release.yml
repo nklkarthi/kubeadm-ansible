@@ -1,6 +1,11 @@
 ---
 - name: Fetch the selected control-plane credentials for Helm
-  ansible.builtin.import_tasks: controller_access.yml
+  ansible.builtin.include_tasks: controller_access.yml
+  when: controller_kubeconfig is not defined
+- name: Merge optional per-release overrides into the declared values
+  ansible.builtin.set_fact:
+    helm_resolved_values: '{{ helm_values | combine(certification_helm_values[helm_release_name] | default({}), recursive=true) }}'
+  no_log: true
 - name: Create the controller chart cache
   ansible.builtin.file:
     path: '{{ repository_root }}/artifacts/charts'
@@ -25,11 +30,11 @@
 - name: Write the declared Helm values
   ansible.builtin.copy:
     dest: '{{ repository_root }}/artifacts/helm-values/{{ helm_release_name }}.yaml'
-    content: '{{ helm_values | to_nice_yaml }}'
+    content: '{{ helm_resolved_values | to_nice_yaml }}'
     mode: '0600'
   delegate_to: localhost
   become: false
-  no_log: '{{ helm_private | default(false) | bool }}'
+  no_log: true
 - name: Read the existing Helm release
   ansible.builtin.command:
     argv:
@@ -76,13 +81,13 @@
   changed_when: false
   check_mode: false
   when: selected_helm_release.stdout | from_json | length > 0
-  no_log: '{{ helm_private | default(false) | bool }}'
+  no_log: true
 - name: Determine whether the pinned chart or declared values changed
   ansible.builtin.set_fact:
     helm_release_matches: '{{ selected_helm_release.stdout | from_json | length > 0 and (selected_helm_release.stdout
       | from_json)[0].status == ''deployed'' and (selected_helm_release.stdout | from_json)[0].chart == helm_chart_name
       ~ ''-'' ~ helm_chart_version and (selected_helm_values.stdout | default(''{}'', true) | from_json | default({},
-      true)) == helm_values }}'
+      true)) == helm_resolved_values }}'
   no_log: '{{ helm_private | default(false) | bool }}'
 - name: Reconcile only a missing or changed Helm release
   ansible.builtin.command:
@@ -91,7 +96,7 @@
       - upgrade
       - --install
       - --reset-values
-      - --no-hooks
+      - '--no-hooks={{ (not (helm_run_hooks | default(false) | bool)) | lower }}'
       - '{{ helm_release_name }}'
       - '{{ repository_root }}/artifacts/charts/{{ helm_release_name }}-{{ helm_chart_version }}.tgz'
       - --namespace

@@ -5,12 +5,67 @@
   environment:
     LC_ALL: C
   tasks:
-    - name: Install UFW
+    - name: Install the lab firewall tools
+      tags: [dashboard_access]
       ansible.builtin.apt:
-        name: ufw
+        name: '{{ ["ufw", "nftables"] if pluralsight_lab else ["ufw"] }}'
         state: present
         update_cache: true
         cache_valid_time: 3600
+    - name: Limit Pluralsight dashboard connections before kube-proxy forwards NodePorts
+      when: pluralsight_lab
+      tags: [dashboard_access]
+      block:
+        - name: Read the controller address seen by SSH
+          ansible.builtin.command: printenv SSH_CONNECTION
+          become: false
+          changed_when: false
+          check_mode: false
+          register: dashboard_ssh
+          no_log: true
+        - name: Require an IPv4 connection to the lab
+          ansible.builtin.assert:
+            that: dashboard_ssh.stdout.split()[0] is match('^[0-9]+(\.[0-9]+){3}$')
+        - name: Allow browser ports only from the current controller and lab nodes
+          ansible.builtin.copy:
+            dest: /etc/kubeadm-dashboard.nft
+            mode: '0600'
+            validate: /usr/sbin/nft --check --file %s
+            content: |
+              table inet kubeadm_dashboard
+              flush table inet kubeadm_dashboard
+              table inet kubeadm_dashboard {
+                chain incoming {
+                  type filter hook prerouting priority -110; policy accept;
+                  iifname "{{ ansible_facts.default_ipv4.interface }}" fib daddr type local tcp dport { 30000, 30080-30089 } jump browser
+                }
+                chain browser {
+                  ip saddr { {{ dashboard_ssh.stdout.split()[0] }}, {{ groups[cluster_hosts] | map('extract', hostvars, ['ansible_facts', 'default_ipv4', 'address']) | join(', ') }} } return
+                  drop
+                }
+              }
+          register: dashboard_rules
+        - name: Load the dedicated dashboard rules before kubelet after a server restart
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/kubeadm-dashboard.service
+            mode: '0644'
+            content: |
+              [Unit]
+              Description=Restrict Pluralsight lab dashboard ports
+              Before=kubelet.service
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=/usr/sbin/nft -f /etc/kubeadm-dashboard.nft
+              [Install]
+              WantedBy=multi-user.target
+          register: dashboard_unit
+        - name: Activate the Pluralsight dashboard rules
+          ansible.builtin.systemd_service:
+            name: kubeadm-dashboard.service
+            daemon_reload: '{{ dashboard_unit.changed }}'
+            enabled: true
+            state: '{{ "restarted" if dashboard_rules.changed or dashboard_unit.changed else "started" }}'
     - name: Allow the inventory SSH port before enabling the firewall
       ansible.builtin.command:
         argv:

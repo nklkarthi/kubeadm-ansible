@@ -1,7 +1,12 @@
 ---
 - name: Cache images for workloads scheduled after their dependencies became ready
   ansible.builtin.include_tasks: preload_pod_images.yml
-- name: Wait for this chart workload to become ready
+  when: controller_image_cache | default(false) | bool
+- name: Wait for the installed workload to become ready
+  delegate_to: '{{ "localhost" if controller_kubeconfig is defined else inventory_hostname }}'
+  become: '{{ controller_kubeconfig is not defined }}'
+  environment:
+    KUBECONFIG: '{{ controller_kubeconfig | default("/etc/kubernetes/admin.conf") }}'
   ansible.builtin.command:
     argv:
       - kubectl

@@ -4,6 +4,7 @@
     path: /etc/kubernetes/addons
     state: directory
     mode: "0755"
+  when: not (download_via_controller | default(false) | bool and controller_kubeconfig is defined)
 - name: Download the pinned source manifest
   ansible.builtin.include_tasks: download_file.yml
   vars:
@@ -12,53 +13,43 @@
       checksum: '{{ manifest_checksum | default(omit) }}'
       dest: /etc/kubernetes/addons/{{ manifest_name }}.source.yaml
       mode: "0644"
+      controller_only: '{{ controller_kubeconfig is defined }}'
 - name: Render and reconcile resources from the pinned source
   when: not ansible_check_mode
+  vars:
+    manifest_uses_cache: '{{ download_via_controller | default(false) | bool }}'
+    manifest_namespace_args: '{{ [] if manifest_use_resource_namespaces | default(false) | bool else ["--namespace", addon_namespace] }}'
+    effective_manifest_patches: '{{ manifest_patches | default([]) + certification_manifest_patches[manifest_name] | default([]) }}'
   block:
     - name: Read the unmodified source manifest
       ansible.builtin.slurp:
         src: /etc/kubernetes/addons/{{ manifest_name }}.source.yaml
       register: manifest_source
+      when: not manifest_uses_cache
     - name: Read source Kubernetes objects
       ansible.builtin.set_fact:
-        manifest_objects: '{{ manifest_source.content | b64decode | from_yaml_all | select("mapping") | list }}'
+        manifest_objects: >-
+          {{ (lookup('ansible.builtin.file', controller_download_path, rstrip=false) if manifest_uses_cache
+          else manifest_source.content | b64decode) | from_yaml_all | select('mapping') | list }}
+    - name: Prepare namespaces declared by a multi-namespace installation
+      ansible.builtin.include_tasks: namespace.yml
+      vars:
+        addon_namespace: '{{ declared_namespace.metadata.name }}'
+      loop: '{{ manifest_objects | selectattr("kind", "equalto", "Namespace") | list }}'
+      loop_control:
+        loop_var: declared_namespace
+        label: '{{ declared_namespace.metadata.name }}'
+      when: manifest_use_resource_namespaces | default(false) | bool
     - name: Require each override to match an upstream resource
       ansible.builtin.assert:
         that: manifest_objects | selectattr('kind', 'equalto', item.kind) | selectattr('metadata.name', 'equalto', item.name) | list | length > 0
-      loop: "{{ manifest_patches | default([]) }}"
+      loop: "{{ effective_manifest_patches }}"
       loop_control:
         label: "{{ item.kind }}/{{ item.name }}"
     - name: Render the declared resources with the shared Ansible template
       ansible.builtin.set_fact:
         rendered_manifest: "{{ lookup('ansible.builtin.template', repository_root ~ '/setup/templates/manifest-list.json.j2') | from_json }}"
-    - name: Compare declared resources with the API before applying
-      ansible.builtin.command:
-        argv:
-          - kubectl
-          - diff
-          - --server-side
-          - --field-manager=kubeadm-ansible
-          - --namespace
-          - "{{ addon_namespace }}"
-          - -f
-          - "-"
-        stdin: "{{ rendered_manifest | to_json }}"
-      register: addon_diff
-      failed_when: addon_diff.rc not in [0, 1]
-      changed_when: false
-    - name: Apply only resources with a declared change
-      ansible.builtin.command:
-        argv:
-          - kubectl
-          - apply
-          - --server-side
-          - --field-manager=kubeadm-ansible
-          - --namespace
-          - "{{ addon_namespace }}"
-          - -f
-          - "-"
-        stdin: "{{ rendered_manifest | to_json }}"
-      when: addon_diff.rc == 1
-      changed_when: true
-    - name: Cache images required by the new resources
-      ansible.builtin.include_tasks: preload_pod_images.yml
+    - name: Reconcile the rendered installation
+      ansible.builtin.include_tasks: apply_manifest.yml
+      vars:
+        manifest_definition: '{{ rendered_manifest }}'

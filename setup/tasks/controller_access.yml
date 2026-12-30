@@ -9,14 +9,22 @@
     path: '{{ repository_root }}/artifacts'
     state: directory
     mode: '0700'
-- name: Fetch credentials without modifying their API endpoint or CA
-  ansible.builtin.fetch:
-    src: /etc/kubernetes/admin.conf
-    dest: '{{ controller_kubeconfig }}'
-    flat: true
-- name: Restrict controller credentials to the current user
+- name: Read the control-plane administrator kubeconfig
+  ansible.builtin.slurp:
+    src: '{{ controller_admin_kubeconfig_path | default("/etc/kubernetes/admin.conf") }}'
+  register: controller_admin_config
+  no_log: true
+- name: Save credentials with the API endpoint accessible to this controller
   delegate_to: localhost
   become: false
-  ansible.builtin.file:
-    path: '{{ controller_kubeconfig }}'
+  ansible.builtin.copy:
+    dest: '{{ controller_kubeconfig }}'
+    content: >-
+      {{ (source_config | combine({'clusters': [source_config.clusters[0] | combine({'cluster': source_config.clusters[0].cluster
+      | combine({'server': controller_api_endpoint | default(local_kube_api_server),
+      'tls-server-name': local_kube_api_server | ansible.builtin.urlsplit('hostname')})})]})
+      | to_nice_yaml) if local_kube_api_server | default('') else controller_admin_config.content | b64decode }}
     mode: '0600'
+  vars:
+    source_config: '{{ controller_admin_config.content | b64decode | from_yaml }}'
+  no_log: true
