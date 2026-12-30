@@ -1,7 +1,8 @@
 # Compatibility
 
-Versions are pinned in [common.yml](../setup/vars/common.yml). A newer release of
-one component does not imply that it supports the newest Kubernetes minor.
+Versions are pinned in [common.yml](../setup/vars/common.yml) and the
+[CNPE tool catalog](../setup/vars/cnpe_tools.yml). A newer release of one
+component does not imply that it supports the newest Kubernetes minor.
 Update the pin, release checksum and Kubernetes range together when changing a release line.
 
 | Component | Pinned release | Kubernetes support used by these playbooks |
@@ -36,6 +37,8 @@ AlmaLinux 10.2 guest with SELinux; LFCA uses Ubuntu 24.04 LTS with AppArmor.
 Both Linux guests run without Kubernetes.
 
 Controller clients are selected by component in `setup/hosts/controller_tools.yml`.
+The CNPE add-on workflow uses Helm, Crane, and kubectl from the controller's
+`PATH`. Use a kubectl version within one minor of the server.
 The Argo Rollouts Homebrew tap currently provides client 1.10.0 for the 1.10.2
 controller. The standalone Crossplane CLI is pinned to 2.5.0 independently of
 Crossplane core 2.4.3. Backstage development uses Node 24.22.2, Corepack 0.36.0

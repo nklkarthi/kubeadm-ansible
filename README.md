@@ -331,6 +331,11 @@ brew install ansible kubernetes-cli
 The Mac needs SSH access to the Ubuntu guests. Local VM managers are only used
 for home labs. [Ansible control node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html#control-node-requirements) · [Homebrew installation](https://docs.brew.sh/Installation)
 
+The [CNPE Pluralsight workflow](docs/practical-labs.md#cnpe-on-pluralsight)
+covers fresh setup, tool selection, and resuming the same servers after the
+four-hour stop. If `kubectl` times out, use the
+[existing-cluster checks](docs/practical-labs.md#check-an-existing-cluster-that-stops-responding).
+
 Use [inventories/pluralsight.ini](inventories/pluralsight.ini) from either
 controller. Each `ansible_host` is the public DNS name assigned by Pluralsight.
 Kubeadm registers fresh nodes as `kubeadm-master`, `kubeadm-worker1`, and
@@ -338,16 +343,18 @@ Kubeadm registers fresh nodes as `kubeadm-master`, `kubeadm-worker1`, and
 change. Ansible connects as `cloud_user` and writes a `pluralsight-kubeadm`
 context to `~/.kube/config`. Use your local SSH agent or SSH config for
 authentication and enter the sudo password at the prompt. For password-based
-SSH, set `ANSIBLE_PASSWORD` in the controller's environment. Ansible uses it
-for sudo by default. Set `ANSIBLE_BECOME_PASS` if sudo uses a different
-password. Omit the prompt flags for passwords supplied through the environment.
+SSH, set `ANSIBLE_PASS` in the controller's environment. The inventory uses the
+same password for sudo unless `ANSIBLE_BECOME_PASS` is set. Existing shells
+that use `ANSIBLE_PASSWORD` can keep using it. Omit the prompt flags for
+passwords supplied through the environment.
 With neither variable set, use `--ask-pass` for password-based SSH and
 `--ask-become-pass` for sudo.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
-ansible-playbook -i inventories/pluralsight.ini setup/kube_cluster.yml --ask-become-pass
-kubectl --context pluralsight-kubeadm get nodes
+ansible-playbook -i inventories/pluralsight.ini setup/kube_cluster.yml \
+  -e download_via_controller=true
+kubectl --context pluralsight-kubeadm --request-timeout=15s get nodes
 ```
 
 The controller's kubeconfig uses the public hostname on port 6443. Fresh
@@ -387,20 +394,38 @@ kubectl get pods -A
 kubectl config get-contexts
 ```
 
-To switch between macOS and WSL for the same Pluralsight cluster, use the shared
-inventory and configure SSH access on each controller. Run cluster bootstrap
-from one controller at a time. Once the cluster is running, either controller
-can fetch its credentials and use `kubectl`. The fetch playbook selects the
-local context and verifies that it can list nodes:
+For Pluralsight, use the cloud inventory to fetch the initial credentials or
+refresh them after a deliberate rebuild. This selects the local context and
+verifies that it can list nodes.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml --ask-become-pass
 ```
 
-When a replacement Pluralsight server reuses a DNS name, compare its new SSH
-fingerprint with the fingerprint from the Pluralsight web terminal. On each
-controller that has the old key, run `ssh-keygen -R HOSTNAME` and reconnect to
-enroll the verified key. Then rerun the fetch playbook.
+### Pluralsight SSH host keys
+
+After a manual or automatic stop, restart the same servers and run the
+[resume check](docs/practical-labs.md#resume-after-each-four-hour-stop).
+Keep the trusted host keys. The inventory uses the DNS name even when the
+public IP changes. On a new SSH connection,
+[OpenSSH](https://man.openbsd.org/ssh_config#UpdateHostKeys) can refresh
+keys after authenticating the server with an existing trusted key.
+ED25519, ECDSA and RSA entries can all be current for one host.
+
+If you **delete and recreate** a server, verify its new ED25519 fingerprint
+in the Pluralsight web terminal with
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. On each controller that
+still has the old key, replace only that hostname. For example, for a
+recreated master, run the following commands and accept the new fingerprint
+only if it matches the web terminal.
+
+```bash
+ssh-keygen -R 737f3fac481c.mylabserver.com
+ssh -o HostKeyAlgorithms=ssh-ed25519 cloud_user@737f3fac481c.mylabserver.com
+```
+
+If a key changes unexpectedly, verify the server identity before removing
+anything.
 
 Set `local_kube_context` to keep additional labs under distinct names.
 `local_kubeconfig` is optional for workflows that need a custom destination.
@@ -502,9 +527,12 @@ the old `otel-demo` release before installing another version.
 
 ### Service access
 
-NodePorts are allocated centrally in `setup/vars/common.yml`. Istio uses 30088
-for HTTP and 30444 for HTTPS; Argo CD uses 30080 and 30443. The two monitoring
-options have distinct dashboard ports.
+For **Pluralsight**, see the [CNPE browser URLs and access rules](docs/practical-labs.md#open-the-selected-services).
+Each installer configures its own Service. Argo CD uses HTTPS on port `30080`.
+Use the same hostname after restarting the servers.
+
+For **local VMs**, Istio uses 30088 for HTTP and 30444 for HTTPS.
+Argo CD uses 30080 for HTTP and 30443 for HTTPS.
 
 After certification setup, read `artifacts/access/current.yml` for the active
 URLs and client context. Login details are written only to
@@ -521,7 +549,7 @@ replaces these credentials; bookmarks use the same node address.
 | Backstage | `http://192.168.101.32:30097` | Choose **Guest** |
 | Kiali, with Istio and monitoring | `http://192.168.101.32:30095/kiali` | Anonymous local lab access |
 | Hubble, with Cilium | `http://192.168.101.32:30098` | Local lab access |
-| Argo Rollouts | `http://localhost:3100` | Run `kubectl argo rollouts dashboard --port 3100 -n default` in WSL |
+| Argo Rollouts | `http://127.0.0.1:3100` | [Run the local dashboard or watch from the CLI](docs/practical-labs.md#test-argo-rollouts-independently) |
 
 Only interfaces selected by the certification profile are installed. Open their
 direct node URLs in the Windows browser; no WSL port-forward process is needed
