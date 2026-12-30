@@ -1,7 +1,7 @@
 ---
 - name: Select the owned Argo CD access paths
   ansible.builtin.set_fact:
-    lab_argocd_server: '{{ lab_access_host }}:{{ lab_nodeports.argocd_https }}'
+    lab_argocd_server: '{{ lab_access_host }}:{{ argocd_tls_nodeport | default(lab_nodeports.argocd_https) }}'
     lab_argocd_context: '{{ lab_client_context }}-argocd'
     lab_argocd_config_path: '{{ lookup("ansible.builtin.env", "XDG_CONFIG_HOME") | default(lookup("ansible.builtin.env", "HOME") ~ "/.config", true) }}/argocd/config'
     lab_argocd_ca_path: '{{ repository_root }}/artifacts/access/argocd-server.crt'
@@ -19,17 +19,22 @@
   delegate_to: localhost
   become: false
   register: lab_argocd_tls_probe
-  failed_when: false
+  failed_when: >-
+    lab_argocd_tls_probe.status != 200 and
+    'CERTIFICATE_VERIFY_FAILED' not in lab_argocd_tls_probe.msg | default('')
 - name: Restart a server that has not loaded the declared TLS endpoint
-  ansible.builtin.command: kubectl rollout restart deployment/argocd-server -n argocd
+  ansible.builtin.command:
+    argv: [kubectl, rollout, restart, deployment/argocd-server, -n, '{{ argocd_namespace | default("argocd") }}']
   when: lab_argocd_tls_probe.status != 200
   changed_when: true
 - name: Require the server after loading its declared certificate
-  ansible.builtin.command: kubectl rollout status deployment/argocd-server -n argocd --timeout=300s
+  ansible.builtin.command:
+    argv: [kubectl, rollout, status, deployment/argocd-server, -n, '{{ argocd_namespace | default("argocd") }}', --timeout=300s]
   when: lab_argocd_tls_probe.status != 200
   changed_when: false
 - name: Read the current initial administrator password
-  ansible.builtin.command: kubectl get secret argocd-initial-admin-secret -n argocd -o json
+  ansible.builtin.command:
+    argv: [kubectl, get, secret, argocd-initial-admin-secret, -n, '{{ argocd_namespace | default("argocd") }}', -o, json]
   register: lab_argocd_initial_secret
   changed_when: false
   no_log: true
@@ -86,7 +91,7 @@
   no_log: true
 - name: Verify the authenticated controller client against this installation
   ansible.builtin.command:
-    argv: ['{{ hostvars.localhost.controller_binaries.argocd | default("argocd") }}', app, list, --config, '{{ lab_argocd_config_path }}', --argocd-context, '{{ lab_argocd_context }}', -o, json]
+    argv: [argocd, app, list, --config, '{{ lab_argocd_config_path }}', --argocd-context, '{{ lab_argocd_context }}', -o, json]
   delegate_to: localhost
   become: false
   environment:

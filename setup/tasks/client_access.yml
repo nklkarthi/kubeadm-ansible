@@ -1,6 +1,7 @@
 ---
 - name: Refresh the selected control plane's controller credentials
   ansible.builtin.include_tasks: controller_access.yml
+  when: controller_kubeconfig is not defined
 - name: Refresh the controller's selected Kubernetes context
   ansible.builtin.include_tasks: install_local_kubeconfig.yml
   vars:
@@ -13,6 +14,25 @@
   register: lab_controller_api
   changed_when: false
   failed_when: lab_controller_api.rc != 0 or lab_controller_api.stdout | trim != 'ok'
+- name: Check selected clients against the refreshed Kubernetes context
+  ansible.builtin.command:
+    argv: '{{ controller_cluster_checks[item] }}'
+  environment:
+    KUBECONFIG: '{{ local_config_path }}'
+    HELM_KUBECONTEXT: '{{ local_context_name }}'
+    ARGO_SERVER: ''
+  delegate_to: localhost
+  become: false
+  loop: '{{ controller_client_groups | select("in", controller_cluster_checks) | list }}'
+  loop_control:
+    label: '{{ controller_cluster_checks[item] | join(" ") }}'
+  register: lab_client_check
+  changed_when: false
+  failed_when: >-
+    lab_client_check.rc != 0 or
+    (item == 'crossplane' and 'Server Version: v' ~ tool_versions.crossplane not in lab_client_check.stdout) or
+    (item == 'istio' and 'control plane version: ' ~ (istio_release | default(tool_versions.istio)) not in lab_client_check.stdout) or
+    (item == 'linkerd' and lab_client_check.stdout is not search('(?m)^Server version: (edge-|stable-|version-)[0-9]'))
 - name: Initialize this installation's access information
   ansible.builtin.set_fact:
     lab_ui_services: []
@@ -27,7 +47,10 @@
   become: false
 - name: Initialize Argo CD authentication and its web interface
   ansible.builtin.include_tasks: access/argocd.yml
-  when: "'argocd' in certification_addons | default([])"
+  when:
+    - "'argocd' in certification_addons | default([])"
+    - argocd_service_type | default('NodePort') == 'NodePort'
+    - not argocd_insecure_http | default(false) | bool
 - name: Initialize monitoring interface credentials
   ansible.builtin.include_tasks: access/monitoring.yml
   when: "'monitoring' in certification_addons | default([])"
@@ -39,10 +62,12 @@
   when: cnpe_istio_prometheus
 - name: Initialize workflow interface access
   ansible.builtin.include_tasks: access/workflows.yml
-  when: "'workflows' in certification_addons | default([])"
+  when:
+    - "'workflows' in certification_addons | default([])"
+    - argo_workflows_service_type | default('NodePort') == 'NodePort'
 - name: Initialize the mesh dashboard against the selected monitoring backend
   ansible.builtin.include_tasks: access/istio.yml
-  when: "'istio' in certification_addons | default([]) and 'monitoring' in certification_addons | default([])"
+  when: "not pluralsight_lab and 'istio' in certification_addons | default([]) and 'monitoring' in certification_addons | default([])"
 - name: Record the Backstage interface and guest sign-in method
   ansible.builtin.set_fact:
     lab_ui_services: '{{ lab_ui_services + [{"name": "Backstage", "url": "http://" ~ lab_access_host ~ ":" ~ lab_nodeports.backstage, "health_url": "http://" ~ lab_access_host ~ ":" ~ lab_nodeports.backstage ~ "/.backstage/health/v1/readiness", "authentication": "Choose Guest on the sign-in page"}] }}'
@@ -60,7 +85,7 @@
 - name: Record the Hubble interface
   ansible.builtin.set_fact:
     lab_ui_services: '{{ lab_ui_services + [{"name": "Hubble", "url": "http://" ~ lab_access_host ~ ":" ~ (lab_nodeports.hubble_ui | default(30098)), "health_url": "http://" ~ lab_access_host ~ ":" ~ (lab_nodeports.hubble_ui | default(30098)), "authentication": "Local lab interface"}] }}'
-  when: cni_plugin | default('calico') == 'cilium'
+  when: not pluralsight_lab and cni_plugin | default('calico') == 'cilium'
 - name: Check whether the Rollouts dashboard supports a loopback address
   ansible.builtin.command:
     argv: ['{{ rollouts_binary }}', dashboard, --help]
@@ -104,6 +129,7 @@
     mode: '0600'
   delegate_to: localhost
   become: false
+  when: lab_ui_services | length > 0 or certification != "cnpe"
 - name: Save credentials privately for this active installation
   ansible.builtin.copy:
     dest: '{{ repository_root }}/artifacts/access/credentials.yml'
@@ -112,6 +138,7 @@
   delegate_to: localhost
   become: false
   no_log: true
+  when: lab_ui_services | length > 0 or certification != "cnpe"
 - name: Show active UI endpoints without printing credentials
   ansible.builtin.debug:
     msg: '{{ item.name }}: {{ [item.url | default(""), item.command | default("")] | reject("equalto", "") | join(" — ") }}'

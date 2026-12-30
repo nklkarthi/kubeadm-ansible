@@ -20,16 +20,12 @@
         fail_msg: Select CNPE add-ons without requesting a rebuild.
     - name: Check the selected inventory and effective add-on dependencies
       ansible.builtin.import_tasks: tasks/certification_profile.yml
-    - name: Verify required controller commands on the current PATH
-      ansible.builtin.command:
-        argv: '{{ item }}'
-      loop:
-        - [kubectl, version, --client]
-        - [helm, version, --short]
-        - [crane, version]
-      when: item[0] != 'crane' or controller_image_cache | default(not pluralsight_lab) | bool
-      changed_when: false
-      check_mode: false
+
+- name: Prepare clients for just the selected CNPE components
+  import_playbook: hosts/controller_tools.yml
+  vars:
+    certification: cnpe
+    certification_addons: '{{ cnpe_effective_components }}'
 
 - name: Verify the existing cluster and the controller's TLS connection
   import_playbook: cluster/resume_cluster.yml
@@ -42,3 +38,9 @@
     controller_image_cache: '{{ not pluralsight_lab }}'
     download_via_controller: true
     certification_persist_data: '{{ cnpe_persist_data | default(true) | bool }}'
+
+- name: Configure the controller for the installed selection
+  import_playbook: hosts/client_access.yml
+  vars:
+    certification: cnpe
+    certification_addons: '{{ cnpe_effective_components }}'

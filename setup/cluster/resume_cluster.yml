@@ -1,11 +1,11 @@
 ---
-- name: Check trusted SSH access to the restarted Pluralsight workers
-  hosts: '{{ worker_hosts }}'
+- name: Check trusted SSH access to the restarted Pluralsight nodes
+  hosts: '{{ cluster_hosts }}'
   gather_facts: false
   vars_files:
     - ../vars/common.yml
   tasks:
-    - name: Verify each worker connection before checking the control plane
+    - name: Check DNS and SSH before reading private control-plane credentials
       ansible.builtin.ping:
       throttle: 1
       when: pluralsight_lab

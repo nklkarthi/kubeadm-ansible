@@ -1,4 +1,8 @@
 ---
+- name: Prepare missing clients when refreshing access from a new controller
+  import_playbook: controller_tools.yml
+  when: not hostvars.localhost.controller_tools_ready | default(false) | bool
+
 - name: Initialize controller clients and expose the selected lab interfaces
   hosts: '{{ control_plane_hosts }}[0]'
   become: true
@@ -7,6 +11,7 @@
     KUBECONFIG: /etc/kubernetes/admin.conf
   vars_files:
     - ../vars/common.yml
+    - ../vars/controller_clients.yml
   tasks:
     - name: Configure access for this installation's selected clients and services
       ansible.builtin.include_tasks: ../tasks/client_access.yml
