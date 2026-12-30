@@ -1,9 +1,9 @@
 # Practical certification workflows
 
-Use these as original learning exercises alongside the official curricula and
-the [recent GitHub references](certifications.md#recent-github-study-guides).
-Start with a working baseline, make one
-controlled failure, diagnose it from evidence, restore service, and clean up.
+Follow the [certification guide](certifications.md) to select a profile. Use the
+[GitHub study guides](certifications.md#github-study-guides) for additional
+practice. Start with a working lab, change one thing, verify the result and
+remove the resources you created.
 
 ## Prepare, practise and verify
 
@@ -23,11 +23,13 @@ ansible-playbook -i setup/inventory setup/certification_lab.yml \
   -e @profiles/certifications/ckad.yml
 ```
 
-Replace `ckad` with `cka`, `cks` or `cnpe` as needed. A fresh certification run replaces
-all managed VMs; it is a deliberate reset, not a prerequisite for every exercise.
-Kubernetes profiles use the current kubeconfig and prepare their applicable CLIs.
-CKS and CNPE automatically install the supply-chain clients. To prepare those
-clients separately without creating VMs:
+Select `cka`, `cks` or `cnpe` for a matching lab. Check the
+[cluster minor and CNI](compatibility.md#cluster-selection) before changing
+profiles. To preserve a cloud cluster and practise one CNPE group, use
+[the selective installer](#cnpe-on-pluralsight).
+
+Full CKS and CNPE profiles include the supply-chain clients. To prepare
+those clients separately on the controller, run
 
 ```bash
 ansible-playbook setup/hosts/supply_chain_tools.yml
@@ -52,8 +54,8 @@ NetworkPolicy traffic and quota rejection without changing your exercises.
 
 ### Provisioned prerequisites
 
-Every exercise below uses these declared setup paths. Selecting a profile
-installs its prerequisites; the exercises are work for the learner.
+The table shows what each full profile prepares and which exercises need
+an additional playbook.
 
 | Practice prerequisite | Ansible setup | Selected by |
 | --- | --- | --- |
@@ -152,8 +154,8 @@ controller, then removes that test's namespace and Service.
 Annotate only the exercise Service with
 `metallb.io/address-pool: practice` and use `type: LoadBalancer`. Verify its
 allocated address with a real request from WSL. Remove the exercise Service
-before removing its pool. Pluralsight may provide its own LoadBalancer
-implementation; use that provider's declared networking instead of LAN ARP.
+before removing its pool. On Pluralsight, use the [published HTTP routes](#open-the-selected-services)
+for the routing exercise.
 
 ### 4. Provision and recover storage
 
@@ -181,12 +183,8 @@ test snapshot/restore directory and confirm node and application health.
 
 ### Optional high availability topology
 
-HA control-plane setup belongs to CKA. Its provisioning is retained in
-`setup/hosts/ha_lab.yml`, `setup/ha_certification.yml` and `inventories/ha.ini`.
-Use the dedicated HA recipe in the [certification guide](certifications.md) when
-that exercise is selected. Multiple control planes enable the separate quorum
-and API failover checks. A normal CKA run does not require creating those extra
-VMs, and the single-control-plane checks do not establish HA readiness.
+Use the [optional CKA HA lab](certifications.md#optional-cka-high-availability-lab)
+for quorum and API failover checks. The default topology has one control plane.
 
 ## CKAD
 
@@ -197,8 +195,8 @@ environment/security 25%, and networking 20%.
 ### 1. Build and deliver an application
 
 **Goal:** create a small HTTP image, run two replicas and serve a unique response.
-The CKAD profile installs Buildah on the first worker, so the build exercise
-uses the same Kubernetes lab. Connect to that worker with the shared SSH key.
+The CKAD profile installs Buildah on the first worker. Connect using the
+[home lab key](../README.md#home-lab) or the Pluralsight `cloud_user` account.
 Create a build directory and a Dockerfile based on
 `busybox:1.37.0` which places a marker in `/www/index.html` and runs
 `httpd -f -p 8080 -h /www`.
@@ -213,24 +211,20 @@ sudo buildah --storage-driver vfs push docker.io/library/ckad-web:lab \
   docker-archive:/var/tmp/ckad-web.tar:docker.io/library/ckad-web:lab
 ```
 
-Retrieve the archive from the builder to the controller's ignored
-`artifacts/practice/ckad-web.tar`. For the home inventory, run on WSL:
+On the controller, choose the inventory for this exercise. Use
+`inventory=inventories/pluralsight.ini` for cloud servers. Fetch the archive
+from the first worker, import it into containerd on every node and remove
+the temporary copies.
 
 ```bash
-ansible 192.168.101.34 -b -m ansible.builtin.fetch \
+inventory=setup/inventory
+ansible -i "$inventory" 'worker_nodes[0]' -b -m ansible.builtin.fetch \
   -a 'src=/var/tmp/ckad-web.tar dest=artifacts/practice/ckad-web.tar flat=true'
-```
-
-Use the selected inventory's first worker address for cloud labs.
-
-Import a saved archive into each selected Kubernetes node with Ansible:
-
-```bash
-ansible cluster_nodes -b -m ansible.builtin.copy \
+ansible -i "$inventory" cluster_nodes -b -m ansible.builtin.copy \
   -a 'src=artifacts/practice/ckad-web.tar dest=/tmp/ckad-web.tar mode=0600'
-ansible cluster_nodes -b -m ansible.builtin.command \
+ansible -i "$inventory" cluster_nodes -b -m ansible.builtin.command \
   -a 'ctr --namespace k8s.io images import /tmp/ckad-web.tar'
-ansible cluster_nodes -b -m ansible.builtin.file \
+ansible -i "$inventory" cluster_nodes -b -m ansible.builtin.file \
   -a 'path=/tmp/ckad-web.tar state=absent'
 ```
 
@@ -336,7 +330,10 @@ the real controller's SSH/firewall while practising host hardening: use the lab 
 
 ### Supply-chain exercise without publishing an artifact
 
-Use a small project directory or a saved image archive as the SBOM input:
+Use the [worker image exercise](#1-build-and-deliver-an-application) to
+create `artifacts/practice/ckad-web.tar`. The CKS profile also installs Buildah.
+Save your practice Kubernetes manifests in `artifacts/practice/manifests/`
+before running the scanners.
 
 ```bash
 umask 077
@@ -380,24 +377,81 @@ weight architecture 15%, GitOps/delivery 25%, self-service APIs 25%, operations 
 and security/governance 15%. Use the [Pluralsight workflow](#cnpe-on-pluralsight)
 to install the tools for each exercise and open the selected web interfaces.
 
-| Scenario | Task and proof of success | Deliberate failure and recovery |
-| --- | --- | --- |
-| Tenant onboarding | Create a namespace, scoped roles, a LimitRange and a quota. Prove tenant requests are bounded and another tenant is inaccessible. | Submit an oversized request; diagnose admission, then right-size it. |
-| Platform routing/storage | Publish an HTTP application through a route and retain data through pod replacement. Verify both request traffic and a persisted marker. | Break a selector or volume binding and recover the same application/data. |
-| Capacity and cost | Inspect Prometheus/Grafana CPU, memory and request information; justify a smaller or larger allocation. | Create a limit-driven failure in the exercise namespace; adjust the responsible resource and measure recovery. |
-| GitOps recovery | Deliver an application from a practice Git repository; inspect sync and actual application response. | Create drift and then a bad desired revision. Explain self-healing versus rollback and restore a known-good revision. |
-| Pipeline delivery | Execute an Argo workflow with dependencies and output passing; inspect logs and resulting artifacts. | Fail one step, trace its dependants, correct the declared input and rerun. |
-| Progressive release | Promote and abort an Argo Rollout; check traffic and stable/new ReplicaSets. | Supply a failing analysis signal and verify that stable traffic survives. |
-| Platform API | Define a namespaced Crossplane API with schema validation and a composition. Submit a request and inspect the produced resource. | Submit invalid input, then break composition output and use conditions/events to recover it. |
-| Developer portal | Inspect Backstage ownership and execute its supplied template. Extend a template/action in the development workspace for a new request flow. | Break a catalog reference or template input, inspect backend/task logs, and repair it. |
-| Telemetry incident | Trace an application through Collector output, metrics, a recording rule and an alert. | Break one exporter/receiver input; identify the failed hop and restore the signal. |
-| Policy and identity | Create a namespace-scoped Kyverno validation/mutation exercise and least-privilege access. | Prove unsafe admission and unauthorized requests fail; repair only the policy/input that caused the failure. |
-| Service security | Demonstrate Istio transport protection and inspect the mesh in Kiali. | Compare an allowed mesh request with an incompatible client and recover the client/policy. |
-| Governance pipeline | Generate an SBOM, run scanners, verify a signature, and retain bounded audit evidence. | Fail a quality gate or signature check, correct the source artifact and rerun the pipeline. |
+### CNPE readiness test
 
-CNPE selects the supply-chain clients, the worker image builder and bounded audit
-logging in its profile. For an existing lab, rerun the matching profile to reconcile
-those prerequisites without rebuilding its VMs. To reconcile only audit settings:
+The [exam instructions](https://docs.linuxfoundation.org/tc-docs/certification/important-instructions-cnpe)
+describe 15–20 practical tasks in two hours. The [official FAQ](https://docs.linuxfoundation.org/tc-docs/certification/frequently-asked-questions-cnpe)
+sets the pass mark at 64%. The following 18 original exercises follow the
+[official competencies](https://github.com/cncf/curriculum/tree/main/cnpe).
+Their individual points, timing and readiness targets are practice choices.
+
+**Prepare the lab.** Start with [Tekton and Crossplane](#practise-a-scanned-self-service-release).
+For the other rows use the linked tool groups below. On a small cluster,
+prepare one group at a time and keep a cumulative timer. Allow time for
+installation and cleanup outside the timer. Use the playbook tests to
+check prerequisites before practice. Their temporary objects disappear
+after each run. Create your own namespace, workload and uniquely named
+cluster resources for the exercise.
+
+**Simulate the exam.** Use the assigned host, context and namespace for
+each task. On the exam, SSH from `base` to the specified host and `exit`
+back to `base` before switching hosts. Practise with `kubectl explain`,
+`kubectl auth can-i`, `kubectl get events`, `yq` and `curl`. The Pluralsight
+examples run on your controller with the `pluralsight-kubeadm` context.
+Follow the
+[permitted resources](https://docs.linuxfoundation.org/tc-docs/certification/certification-resources-allowed)
+and use the terminal, installed help and task references. Close solutions,
+personal notes and the Ansible test code. Reserve 10 minutes for review.
+If stuck after a few minutes, mark the task and return to it.
+
+| # | Task | Evidence for full credit | Points |
+| --- | --- | --- | ---: |
+| **Architecture** | **15 minutes** | [Storage and routing](#test-storage-routing-and-self-service) and [costs](#test-observability-and-costs) | **15** |
+| 1 | Expose a two-replica service, configure requests and mount persistent storage on a separate single-writer workload. | HTTP succeeds. A marker survives replacement of the writer pod. | 5 |
+| 2 | Measure CPU, memory and cost for a namespace. Adjust an oversized request and repeat with the same load. | Compare equal time windows and show a lower allocation without lost responses or pending pods. | 5 |
+| 3 | Give two tenants independent quotas, LimitRanges and scoped roles. | An oversized request fails in one tenant. The other can deploy and cannot read its neighbour's Secrets. | 5 |
+| **GitOps and delivery** | **27 minutes** | [Git reconciliation](#practise-gitops-recovery-on-pluralsight), [CI](#run-the-ci-exercises-one-at-a-time) and [rollouts](#test-argo-rollouts-independently) | **25** |
+| 4 | Deliver an application and a supporting resource from a versioned source. Introduce drift and then a bad revision in a practice repository. | Show the controller correcting live drift, then restore a working Git revision and verify the endpoint. | 8 |
+| 5 | Create a two-task pipeline. Pass a result to the deploy task and handle a missing input. | The expected value reaches the consumer. A failed prerequisite stops deployment. | 8 |
+| 6 | Promote a blue-green revision and reject a faulty candidate. Repeat with [Flagger](#test-flagger-with-istio-and-prometheus) for a metrics-driven canary. | Compare stable and preview traffic and confirm recovery after abort. | 9 |
+| **Platform APIs** | **28 minutes** | [Self-service release](#practise-a-scanned-self-service-release) | **25** |
+| 7 | Define a namespaced platform API with a required non-empty string and a selectable configuration. | A valid object is accepted. An invalid one fails on the intended field. | 6 |
+| 8 | Give a workflow identity permission to submit a request. Forward the requested value to a consumer. | The consumer prints the supplied value and the identity has no access in another namespace. | 7 |
+| 9 | Bind a composition, change the request and inspect conditions. | The operator reconciles the new value without a direct edit to the generated object. | 6 |
+| 10 | Package the request as a reusable parameterised workflow or template. Invoke it twice with different names. | Both requests produce independent outputs. Removing one leaves the other intact. | 6 |
+| **Operations** | **23 minutes** | [Monitoring and tracing](#test-observability-and-costs) | **20** |
+| 11 | Instrument a request, graph an application metric, fire a test alert and locate a related log and trace. | Identify a common service or request ID, show a non-empty Grafana query and confirm Alertmanager received the alert. | 7 |
+| 12 | Measure release frequency, change failure rate and recovery time using a release history. | State the window, denominator and units, then identify one bottleneck and measure the change after a fix. | 6 |
+| 13 | Break a practice ServiceMonitor selector or an application export endpoint. | Identify the first missing signal, fix the declaration and show a fresh sample or trace after recovery. | 7 |
+| **Security** | **17 minutes** | [Mesh](#test-service-mesh-policies), [policies](#test-governance-policies) and [supply chain](#supply-chain-exercise-without-publishing-an-artifact) | **15** |
+| 14 | Require encrypted, authenticated service calls and restrict an HTTP path. | A trusted caller succeeds. An unmeshed or unauthorised caller fails for the expected reason. | 3 |
+| 15 | Restrict a pipeline account to its namespace and required resources. | Demonstrate an allowed action and a denied Secret read using impersonation. | 3 |
+| 16 | Generate an SBOM and trace a labelled deployment to its identity and policy decision. | Match the artifact digest, component, API actor and evidence without printing credentials. | 3 |
+| 17 | Apply a mutation and validation policy in an isolated namespace. | Compare the admitted object, a rejected object and the relevant policy output. | 3 |
+| 18 | Block a release on a manifest scanner finding, then correct only the failing field. | The bad run leaves no request or consumer. The corrected run provisions and executes the workload. | 3 |
+
+**Score your own work.** Award each row's points only when you can show
+the evidence without copying the solution. Target at least **85/100 twice**,
+at least 70% in each domain and 10 minutes left for review. For the second
+attempt, change the namespace, inputs and failure mode. Repeat weak rows
+from a blank namespace. A split session measures skills. Practise a continuous
+two-hour session on a prepared lab to check pacing.
+
+For task 12, try a 24-hour window with eight deployments. Two needed rollback.
+The first failed at 09:00 and recovered at 09:12. The second failed at 14:20
+and recovered at 14:48. Check your calculations against eight deployments
+per day, a 25% change failure rate and a mean recovery time of 20 minutes.
+If a new check prevents the second failed deployment and a corrected one
+succeeds instead, compare the new failure rate and mean recovery time.
+
+Use a dedicated practice repository for Git changes. Delete only your own
+exercise namespace and uniquely named cluster objects when finished.
+Keep the same cluster between four-hour sessions.
+
+The [full CNPE profile](../profiles/certifications/cnpe.yml) includes the
+supply-chain clients, Buildah on the first worker and API audit logging.
+The selective cloud installer manages add-ons only. To configure the audit
+policy separately on the home cluster, run
 
 ```bash
 ansible-playbook -i setup/inventory setup/addons/certification_stack.yml \
@@ -416,9 +470,18 @@ namespace and any uniquely named cluster-scoped API/policy objects you created.
 
 ### CNPE on Pluralsight
 
-Run the commands from the repository directory with `ANSIBLE_PASS` exported.
-Set `ANSIBLE_BECOME_PASS` if sudo uses a different password. For interactive
-passwords, use the flags in the [cloud setup guide](../README.md#pluralsight-lab).
+Use [the cloud inventory](../inventories/pluralsight.ini) from WSL or macOS.
+Set up [SSH and sudo access](../README.md#pluralsight-lab) before starting.
+Keep credentials out of the inventory and command history.
+
+| Starting point | Next action |
+| --- | --- |
+| Empty or replacement servers | [Bootstrap Kubernetes](#set-up-the-cluster-once), then [install Metrics Server](#enable-kubectl-top-after-a-fresh-bootstrap) |
+| Same servers after a stop | [Resume and check the cluster](#resume-after-each-four-hour-stop) |
+| Existing cluster on a new controller | [Fetch kubeconfig](#fetch-credentials-for-an-existing-cluster) |
+| Continue from a Mac | [Connect to the same lab from macOS](#connect-to-the-same-lab-from-macos) |
+| Ready cluster | [Select a tool group](#install-the-tools-for-each-exercise) and [open its services](#open-the-selected-services) |
+| Disposable cluster to rebuild | [Reset the cluster](#reset-an-existing-cloud-lab-when-you-need-a-clean-cluster) |
 
 #### Resume after each four-hour stop
 
@@ -440,18 +503,19 @@ another few minutes to finish starting. Reuse the same dashboard URLs. If a
 stop interrupted installation, rerun that group's install command once the
 cluster is ready.
 
-The local-path volumes keep Prometheus, Grafana, Alertmanager, Jaeger and
-Backstage data on the guest disks. Keep the original VMs and PVCs. Start each
-server at least once every 14 days to avoid provider expiration. The DNS and
-credentials you already configured are sufficient for a normal restart.
-[Pluralsight Cloud Servers lifecycle](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#cloud-server-timeout-and-expiration)
+The resume check uses a private kubeconfig under `artifacts/`. Use
+[fetch-kubeconfig](#fetch-credentials-for-an-existing-cluster) to refresh the
+context in `~/.kube/config` when needed.
+
+With the default `cnpe_persist_data=true`, Prometheus, Grafana, Alertmanager,
+Jaeger and Backstage use local volumes. Preserve the PVCs and the nodes that
+hold them. Pluralsight deletes servers after 14 days without a start. Check
+the expiration date in the [Cloud Servers dashboard](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#cloud-server-timeout-and-expiration).
 
 #### Set up the cluster once
 
-From the repo directory on your Mac, use Homebrew and the
-[Pluralsight inventory](../inventories/pluralsight.ini). See
-the [cloud setup guide](../README.md#pluralsight-lab) for SSH and sudo passwords.
-Use a `kubectl` within one minor of the cluster. [Kubernetes client version skew](https://kubernetes.io/releases/version-skew-policy/#kubectl)
+From the repository root, install missing tools on the controller. Keep
+[`kubectl` within one minor of the API server](https://kubernetes.io/releases/version-skew-policy/#kubectl).
 
 ```bash
 brew install ansible kubernetes-cli helm
@@ -462,14 +526,14 @@ install `crane` on the controller and add `-e controller_image_cache=true` to th
 selected tool installation. Chart and manifest downloads still use the controller.
 
 On **empty servers**, check SSH to all three hosts and bootstrap Kubernetes
-1.36, the version selected by the CNPE profile. Bootstrap installs the
+1.37, the version selected by the CNPE profile. Bootstrap installs the
 `pluralsight-kubeadm` context. Verify API readiness and check that all three
 nodes are `Ready` before installing the first tool group.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
 ansible-playbook -i inventories/pluralsight.ini setup/kube_cluster.yml \
-  -e @profiles/kubernetes-1.36.yml -e download_via_controller=true
+  -e k8s_version=v1.37 -e download_via_controller=true
 kubectl --context pluralsight-kubeadm --request-timeout=10s get --raw=/readyz
 kubectl --context pluralsight-kubeadm --request-timeout=15s get nodes
 ```
@@ -492,25 +556,62 @@ still pending, wait a minute and repeat the two `kubectl` commands.
 
 #### Reset an existing cloud lab when you need a clean cluster
 
-Save any lab data you need first. The reset removes the Kubernetes cluster
-state from the selected inventory. The explicit minor-switch option removes
-the old Kubernetes packages if their minor differs from the selected profile.
-After the reset succeeds, run the base bootstrap above and install one tool at
-a time.
+**This discards Kubernetes state on all three hosts.** Save any practice data
+you need. A reset leaves the VMs in place and can leave local storage files
+on their disks. The minor-switch flag allows removal of Kubernetes packages
+when their installed minor differs from the target.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/maintenance/kube_reset.yml \
-  -e @profiles/kubernetes-1.36.yml -e reset_allow_minor_switch=true
+  -e k8s_version=v1.37 -e reset_allow_minor_switch=true
 ```
+
+After reset, repeat [bootstrap](#set-up-the-cluster-once), install Metrics
+Server if needed and select your next tool group.
 
 #### Fetch credentials for an existing cluster
 
-If you're starting with an existing cluster and your Mac needs its kubeconfig,
-fetch it once with the same inventory.
+Run this once on each controller that needs the cluster context. It updates
+`~/.kube/config` and verifies access to the nodes.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml
 ```
+
+#### Connect to the same lab from macOS
+
+Start the same three servers if they have stopped. In the Mac checkout on
+`main`, run `git pull --ff-only`. Use Homebrew to install any missing clients.
+For Kubernetes access alone you need `ansible` and `kubernetes-cli`. Add
+`crossplane` for the delivery exercise and `argocd` for Argo CD access.
+
+Verify the [SSH host keys](../README.md#pluralsight-ssh-host-keys) on the Mac.
+Use the [Pluralsight credentials](../README.md#pluralsight-lab) in this shell.
+If you use the same password for SSH and sudo, enter it once in zsh.
+
+```bash
+printf 'Pluralsight password: '
+IFS= read -rs ANSIBLE_PASS
+echo
+export ANSIBLE_PASS
+export ANSIBLE_BECOME_PASS="$ANSIBLE_PASS"
+```
+
+Run the [resume check](#resume-after-each-four-hour-stop) and then
+[fetch kubeconfig](#fetch-credentials-for-an-existing-cluster) on the Mac.
+Keep kubeconfigs, private keys and `artifacts/` local to each controller.
+Switching computers requires no cluster reset or installation.
+
+```bash
+kubectl --context pluralsight-kubeadm get nodes
+kubectl --context pluralsight-kubeadm top nodes
+```
+
+For Argo CD, [refresh the CLI login](#practise-gitops-recovery-on-pluralsight)
+on the Mac. If its public IP differs, first refresh the
+[dashboard firewall rule](#open-the-selected-services) from that network.
+The rule permits one controller public IP at a time. Run
+`unset ANSIBLE_PASS ANSIBLE_BECOME_PASS` when finished.
 
 #### Check an existing cluster that stops responding
 
@@ -524,81 +625,53 @@ ansible -i inventories/pluralsight.ini kubeadm-master --become \
 kubectl --context pluralsight-kubeadm --request-timeout=10s get --raw=/readyz
 ```
 
-If SSH fails, verify the same servers are running in Pluralsight. If SSH works
-and the master's API check fails, diagnose the control plane before installing
-more tools. If port 6443 repeatedly refuses connections, check whether the
-API server is restarting and whether the master has sustained CPU steal
-(`st` in `vmstat`).
-
-```bash
-ansible -i inventories/pluralsight.ini kubeadm-master --become \
-  -m ansible.builtin.command -a 'crictl ps -a --name kube-apiserver'
-ansible -i inventories/pluralsight.ini kubeadm-master \
-  -m ansible.builtin.command -a 'vmstat 1 5'
-```
-
-If the API keeps restarting and CPU steal stays high, stop and start the
-**same master** in the Pluralsight dashboard and run the
-[resume check](#resume-after-each-four-hour-stop). If the master returns
-`ok` and the controller check fails, check the public DNS name and port 6443.
-Refresh kubeconfig if the cluster credentials changed.
-
-If SSH works but the controller intermittently fails to resolve the master
-after a restart, use the current master IPv4 address from the Pluralsight
-dashboard for that run. Append `-e controller_api_endpoint=https://MASTER_IP:6443`
-to the CNPE tool or test playbook. The temporary connection still verifies
-the certificate against the inventory hostname. Omit the override once DNS
-recovers. Do not save a session IP in the inventory.
+If SSH fails, check the server status and [host keys](../README.md#pluralsight-ssh-host-keys).
+If the master's local API check fails, inspect the control plane before
+adding tools. If only the controller check fails, verify DNS and TCP port
+6443. Fetch kubeconfig again if the cluster was replaced.
 
 #### Install the tools for each exercise
 
 [cnpe_tools.yml](../setup/cnpe_tools.yml) adds or tunes tools on the existing
 cluster. Install one tool or exercise group at a time after the API health
-check passes. Earlier groups stay installed. An unqualified run selects Metrics
-Server. To start with Tekton, select it explicitly.
+check passes. Earlier groups stay installed when you select a new one.
+For a clean lab on small hosts, [reset and bootstrap](#reset-an-existing-cloud-lab-when-you-need-a-clean-cluster)
+between groups. Keep the cluster intact between dependent tools in a group.
+Running the playbook without `cnpe_components` selects Metrics Server.
+
+For example, install Tekton on the existing cluster.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml \
   -e '{"cnpe_components":["tekton"]}'
 ```
 
-For example, use this selection for traces and costs.
+The installer resolves dependencies. Use the linked exercises in order within
+a group. Run its test after each install.
 
-```bash
-ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml \
-  -e '{"cnpe_components":["jaeger","otel","opencost"]}'
-```
-
-Existing installations that used memory or `emptyDir` start a new data store
-when first switched to PVCs. Export anything you want to keep before that
-switch. Use `cnpe_persist_data: false` to retain the ephemeral settings.
-
-The Linux Foundation publishes examples of tools used in CNPE tasks. The table
-covers those examples and the supporting tools used in this lab.
-[Linux Foundation CNPE exam tools](https://docs.linuxfoundation.org/tc-docs/certification/important-instructions-cnpe#cnpe-exam-tools)
-
-| Exercise | `cnpe_components` | What to verify |
+| Group | Install sequence | What to verify |
 | --- | --- | --- |
-| GitOps | `argocd, flux` | Use separate applications or namespaces. Break a Git revision and compare Argo CD Application status with Flux Kustomization conditions. |
-| CI and workflows | `tekton`, then `workflows, events` | Run a Tekton PipelineRun and an Argo Workflow that both pass an output to a second step. Add Argo Events for trigger practice. |
-| Progressive delivery | `rollouts, flagger` | Promote and abort an Argo Rollout. Use the [Flagger exercise](#test-flagger-with-istio-and-prometheus) for automated promotion and rollback. |
-| Platform APIs and self-service | `storage, traefik, backstage, crossplane` | [Test storage, routing and self-service](#test-storage-routing-and-self-service) with a persistent application, a portal template and a composite resource. |
-| Observability and costs | `monitoring`, then `jaeger, otel, opencost` | [Follow a signal through the stack](#test-observability-and-costs) and inspect workload costs. |
-| Governance | `kyverno, gatekeeper, opa` | Compare [admission and API decisions](#test-governance-policies) with Kyverno CEL and Gatekeeper Rego policies, then query standalone OPA. |
-| Service mesh | `istio, bookinfo` or `linkerd` | [Test service mesh policies](#test-service-mesh-policies) with a separate namespace for each mesh. |
+| [GitOps](#practise-gitops-recovery-on-pluralsight) | Argo CD → Flux | Restore deleted or changed resources from Git |
+| [CI and workflows](#run-the-ci-exercises-one-at-a-time) | Tekton → Workflows → Events | Pass task results, run a DAG and trigger a Job |
+| [Scanned self-service release](#practise-a-scanned-self-service-release) | Tekton → Crossplane | Block a noncompliant release and reconcile a corrected request |
+| [Progressive delivery](#test-argo-rollouts-independently) | Rollouts, then [Flagger with Istio](#test-flagger-with-istio-and-prometheus) | Promote a healthy release and recover from a failing one |
+| [Governance](#test-governance-policies) | Kyverno → Gatekeeper → OPA | Compare admission decisions and a standalone policy API |
+| [Self-service](#test-storage-routing-and-self-service) | Storage → Traefik → Backstage → Crossplane | Reclaim a volume, route HTTP, run a template and compose a resource |
+| [Observability and costs](#test-observability-and-costs) | Monitoring → Jaeger → Collector → OpenCost | Follow a trace, query metrics, receive an alert and inspect allocations |
+| [Service mesh](#test-service-mesh-policies) | Istio → Bookinfo → Linkerd | Check traffic routing and authenticated requests |
 
-Save any tuning in a variables file. Supply a map of Helm overrides keyed by release name. The
-monitoring release key is `kube-prometheus-stack`. Manifest-managed tools
-accept `certification_manifest_patches` keyed by their versioned manifest
-name, such as `tekton-v1.20.0`. Istio settings include `mesh_profile`.
-Set `cnpe_opa_policy` to replace the sample standalone Rego policy.
-To use Flagger with Linkerd's Gateway API routing, set
-`cnpe_flagger_provider: linkerd` and use the Linkerd example's Prometheus
-metric templates. [Flagger Linkerd tutorial](https://docs.flagger.app/tutorials/linkerd-progressive-delivery)
+For the exam tool list, see the [CNPE instructions](https://docs.linuxfoundation.org/tc-docs/certification/important-instructions-cnpe#cnpe-exam-tools).
+Use the [full profile](#cnpe) for the host and supply-chain exercises.
+
+#### Tune a tool without rebuilding
+
+Save only the settings you want to override in a local variables file.
+For example, save this as `artifacts/practice/cnpe-settings.yml` after
+installing monitoring. The outer `opencost` selects the release and the inner
+key belongs to the chart.
 
 ```yaml
-cnpe_components: [jaeger, otel, opencost, backstage]
-backstage_public_url: http://localhost:7007
+cnpe_components: [opencost]
 certification_helm_values:
   opencost:
     opencost:
@@ -610,8 +683,15 @@ certification_helm_values:
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml \
-  -e @/path/to/cnpe-settings.yml
+  -e @artifacts/practice/cnpe-settings.yml
 ```
+
+Pass the file again when reconciling the same tool. The monitoring release
+key is `kube-prometheus-stack`. For manifest overrides, use
+`certification_manifest_patches` with a versioned name such as
+`tekton-v1.20.0`. Use `mesh_profile` for Istio and `cnpe_opa_policy` for OPA.
+Setting `cnpe_persist_data: false` uses ephemeral storage. Changing storage
+modes can replace the application's data store.
 
 #### Practise GitOps recovery on Pluralsight
 
@@ -626,6 +706,16 @@ zero and waits for automatic sync to restore the replica.
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_components":["argocd"]}'
 ansible-playbook -i inventories/pluralsight.ini tests/gitops.yml -e gitops_tool=argocd
+```
+
+The test uses Kubernetes credentials. To use the Argo CD CLI as well,
+install the matching `argocd` client and refresh its login while the server
+still has the initial admin Secret.
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/hosts/client_access.yml \
+  -e '{"certification":"cnpe","certification_addons":["argocd"]}'
+argocd app list --argocd-context pluralsight-kubeadm-argocd
 ```
 
 **Flux** applies the Kustomize directory. The test compares the fetched and
@@ -828,15 +918,55 @@ ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_
 ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=backstage
 ```
 
-**Crossplane** requires the `crossplane` CLI on the controller for the test.
+**Crossplane** uses the `crossplane` CLI on the controller. Check the
+[client version](compatibility.md#cnpe-components) before the test.
 The exercise installs a temporary namespaced API and Composition, submits
 a `PracticeApp` and checks the resulting ConfigMap and readiness condition.
-It uses only cluster resources.
+It rejects an empty message and verifies that a changed request updates the ConfigMap.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_components":["crossplane"]}'
 ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=crossplane
 ```
+
+#### Practise a scanned self-service release
+
+On a ready cluster, install Tekton and Crossplane. The exercise also
+requires the [Crossplane CLI](compatibility.md#cnpe-components) on the
+controller. If both components are ready, run just the second command.
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml \
+  -e '{"cnpe_components":["tekton","crossplane"]}'
+ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=delivery
+```
+
+Read the output in order. In the first PipelineRun, KubeLinter rejects
+the writable root filesystem. Neither the request nor the consumer should
+exist. In the second, the read-only container passes. The pipeline submits
+a namespaced request to Crossplane and starts the consumer. Its log must
+contain the value from the generated ConfigMap. The final check changes
+the request and verifies that Crossplane reconciles the new value.
+
+This exercise checks one manifest rule. Use the separate supply-chain drill
+for image vulnerabilities and signatures. The test removes its temporary
+API, Composition and namespace. It leaves the controllers installed.
+For independent practice, rebuild the workflow with your own API and test
+a different rule before comparing with [the release task](../tests/tasks/delivery.yml)
+and [the platform API](../tests/tasks/crossplane.yml).
+
+**Try this variation in 30 minutes.** In a new practice namespace, accept
+a `plan` field with exactly two values, `small` and `medium`. Map the value
+to a ConfigMap named after the request. Use a pipeline parameter to submit
+two requests. Confirm that changing the first request updates only its own
+ConfigMap. Submit `large` and confirm rejection at the API. Give the pipeline
+identity permission to submit requests without granting it Secret access.
+Delete the requests before removing your Composition and API definition.
+
+Study [Crossplane schemas](https://docs.crossplane.io/latest/composition/composite-resource-definitions/),
+[Compositions](https://docs.crossplane.io/latest/composition/compositions/) and
+[Tekton PipelineRuns](https://tekton.dev/docs/pipelines/pipelineruns/) before
+the timed attempt. Check the installed API fields with `kubectl explain`.
 
 #### Test observability and costs
 
@@ -880,16 +1010,14 @@ ansible-playbook -i inventories/pluralsight.ini setup/cnpe_tools.yml -e '{"cnpe_
 ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=opencost
 ```
 
-After these installs, verify the browser endpoints and read the current
-Grafana login into the controller's private access directory.
+After these installs, verify the monitoring, Jaeger and OpenCost URLs and
+save the current Grafana login in the controller's private access directory.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/hosts/client_access.yml \
   -e '{"certification":"cnpe","certification_addons":["monitoring","jaeger","opencost"]}'
 ```
 
-The playbook replaces `artifacts/access/current.yml` and
-`artifacts/access/credentials.yml` with the selected services and credentials.
 Use the [local port forward](#open-the-selected-services) for Grafana sign-in.
 
 #### Test service mesh policies
@@ -917,19 +1045,35 @@ ansible-playbook -i inventories/pluralsight.ini tests/ci.yml -e ci_tool=linkerd
 
 #### Open the selected services
 
-Each tool configures its browser Service during installation. Use the control
-plane DNS name from [the inventory](../inventories/pluralsight.ini) for `HOST`.
+Each installer configures its browser Service. Replace `HOST` with the
+control plane's `ansible_host` in [the inventory](../inventories/pluralsight.ini).
 Only installed tools have a URL. List the active NodePorts with
 
 ```bash
 kubectl --context pluralsight-kubeadm get services -A --field-selector=spec.type=NodePort
 ```
 
+To save the current URLs and credentials, run `setup/hosts/client_access.yml`
+with `certification_addons` for the services already installed. For example,
+after installing the three mesh components, run
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/hosts/client_access.yml \
+  -e '{"certification":"cnpe","certification_addons":["istio","bookinfo","linkerd"]}'
+```
+
+Each run replaces `artifacts/access/current.yml` and
+`artifacts/access/credentials.yml` for the selection. Use the
+[Argo CD](#practise-gitops-recovery-on-pluralsight),
+[Workflows](#run-the-ci-exercises-one-at-a-time) or
+[monitoring](#test-observability-and-costs) example for those groups.
+The combined `istio` and `monitoring` access selection also configures Kiali
+on the home lab port 30095. Keep those access selections separate on Pluralsight.
+
 The cluster playbook restricts [Pluralsight browser ports](https://help.pluralsight.com/hc/en-us/articles/24393014172052-Cloud-servers#common-solutions)
-to the source IPv4 address seen over SSH and the three nodes. On a cluster
-created before this rule was added, run the following **before installing a UI**.
-Repeat it if your own public IP changes, for example after changing Wi-Fi or VPN.
-The browser and SSH controller must use the same public IP.
+to the source IPv4 address seen over SSH and the three nodes. Run the following
+command if the rules are missing or your public IP changes, for example after
+changing Wi-Fi or VPN. The browser and SSH controller must use the same public IP.
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/hosts/firewall.yml --tags dashboard_access
@@ -940,7 +1084,7 @@ ansible-playbook -i inventories/pluralsight.ini setup/hosts/firewall.yml --tags 
 | `traefik` | `http://HOST:30000/` | Use the host and path of a configured Ingress or HTTPRoute. |
 | `argocd` | `https://HOST:30080/` | Sign in as `admin`. The playbook verifies the lab certificate. |
 | `monitoring` | `http://HOST:30081/` | Alertmanager |
-| `workflows` | `https://HOST:30082/` | Argo Workflows, using the `certification-ui` token in namespace `argo` |
+| `workflows` | `https://HOST:30082/workflows/argo` | Argo Workflows, using the `certification-ui` token in namespace `argo` |
 | `jaeger` | `http://HOST:30083/` | Trace search |
 | `monitoring` | `http://HOST:30084/` | Prometheus queries and scrape targets |
 | Standalone Istio Prometheus for Flagger | `http://HOST:30085/` | Mesh traffic and success rates |
@@ -949,6 +1093,10 @@ ansible-playbook -i inventories/pluralsight.ini setup/hosts/firewall.yml --tags 
 | `backstage` | `http://HOST:30087/` | Guest sign-in |
 | `bookinfo` | `http://HOST:30088/productpage` | Sample application through Istio |
 | `opencost` | `http://HOST:30089/` | Cost allocation |
+
+Check for port conflicts before combining labs. The OpenTelemetry Demo and
+standalone Istio Prometheus both use 30085. Rancher uses 30082 and 30083,
+which overlap with Workflows and Jaeger. Choose one service per NodePort.
 
 Browsers may warn about self-signed lab certificates. Compare the Argo CD
 certificate with `artifacts/access/pluralsight-argocd.crt`. For a new install,
@@ -978,12 +1126,19 @@ the temporary exercise resources have been removed.
 | Argo CD | Reconciles Applications from Git | `kubectl --context pluralsight-kubeadm get applications.argoproj.io -A` |
 | Flux | Reconciles Git sources, Kustomizations and Helm releases | `kubectl --context pluralsight-kubeadm get gitrepositories,kustomizations,helmreleases -A` |
 | Tekton Pipelines | Runs tasks and pipelines without a separate Dashboard installation | `kubectl --context pluralsight-kubeadm get pipelineruns,taskruns -A` |
-| Argo Workflows | Runs workflows and serves the UI on port 2746 | `kubectl --context pluralsight-kubeadm get workflows.argoproj.io -A` |
+| Argo Workflows | Runs workflows and serves the UI through HTTPS on port 30082 | `kubectl --context pluralsight-kubeadm get workflows.argoproj.io -A` |
+| OpenTelemetry Collector | Receives OTLP internally on ports 4317 and 4318 | `kubectl --context pluralsight-kubeadm -n opentelemetry get svc otel-collector` |
+| Istio | Routes application traffic through the gateway | `kubectl --context pluralsight-kubeadm -n istio-system get deploy,svc` |
+| Linkerd | Manages proxy injection, service discovery and identity | `kubectl --context pluralsight-kubeadm -n linkerd get deploy` |
 | Crossplane | Reconciles platform resources using compositions and functions | `kubectl --context pluralsight-kubeadm get compositions.apiextensions.crossplane.io,functions.pkg.crossplane.io` |
 
 ## Verify, reset and clean up
 
-For any selected Kubernetes profile:
+For a full profile, use the same inventory and profile as setup. For a
+selective CNPE installation, run the matching `tests/gitops.yml` or
+`tests/ci.yml` command from the group above.
+
+For example, verify an existing local CKAD lab with
 
 ```bash
 ansible-playbook -i setup/inventory tests/certification.yml \
@@ -993,25 +1148,9 @@ ansible-playbook -i setup/inventory tests/certification.yml \
 Change the profile for CKA, CKS or CNPE. The Linux equivalent is in the
 [Linux guide](linux-certifications.md#verify-and-repeat). Reconcile the profile
 to repair its managed baseline; use a fresh VM run for a deliberate full reset.
-Inspect the generated report's actual executed checks rather than treating a
-profile name as proof that every syllabus exercise was completed.
+Read the checks recorded under `artifacts/certification-results/`.
 
-To stop and destroy both Linux labs and remove their disposable caches:
-
-```bash
-ansible-playbook -i inventories/lfcs.ini setup/maintenance/linux_cleanup.yml
-```
-
-On Windows, run that playbook through the launch option in the Linux guide with
-`-LabPlaybook setup/maintenance/linux_cleanup.yml`. For completed controller
-downloads and Python package caches, use:
-
-```bash
-ansible-playbook setup/maintenance/controller_cleanup.yml
-```
-
-Cleanup preserves source code, the shared SSH key and private verification reports.
-Base-box removal refuses to force removal of a box still used by another VM.
-To finish with every local lab VM, including the Kubernetes nodes, select
-`setup/maintenance/lab_cleanup.yml` instead of `linux_cleanup.yml`.
-On Windows, pass that playbook to the same privileged launch command.
+- [Pause or start local VMs](../README.md#maintenance)
+- [Reset the Pluralsight cluster](#reset-an-existing-cloud-lab-when-you-need-a-clean-cluster)
+- [Remove both Linux guests or clear controller caches](linux-certifications.md#stop-destroy-and-reclaim-space)
+- [Destroy every managed local lab VM](../README.md#destroy-the-lab-and-reclaim-disk-space)

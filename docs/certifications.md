@@ -4,10 +4,10 @@ Select a certification profile and its inventory. Kubernetes profiles prepare
 the functional cluster before their selected components; Linux profiles prepare
 an isolated Linux guest. Run one certification environment at a time.
 
-The [Golden Kubestronaut program](https://www.cncf.io/training/kubestronaut/)
-currently includes 15 CNCF certifications plus LFCS, giving 16 in total.
-Backstage is **CBA**, rather than BCA; **KCA** is Kyverno.
-LFCA is an additional Linux Foundation certification supported by a separate profile.
+The repository provides 15 Kubernetes profiles plus LFCS and LFCA. For
+[CNPE on Pluralsight](practical-labs.md#cnpe-on-pluralsight), start with
+Kubernetes 1.37 and add one exercise group at a time. Use the full CNPE
+profile when you want its complete set of prerequisites on one cluster.
 
 ## Base cluster
 
@@ -27,80 +27,50 @@ rollout. A fresh bootstrap with two workers also tests DNS and cross-worker
 service traffic using temporary pods. Shell frameworks, metrics, GitOps, dashboards, and security add-ons
 are separate opt-in playbooks.
 
-For cloud labs, replace `-i setup/inventory` with
-`-i inventories/pluralsight.ini` in every command. The same commands work from
-macOS and WSL. Check the current candidate handbook for the exam's tool and
-Kubernetes versions; the newest lab release need not match an exam.
-See [compatibility](compatibility.md) before choosing a profile.
+This example uses the local inventory and defaults to Kubernetes 1.37 with
+Calico. **CAPA and CCA use 1.36.** CCA uses Cilium. Check the
+[version and CNI table](compatibility.md#cluster-selection) first.
+
+For cloud labs, supply `-i inventories/pluralsight.ini` to the cluster and
+add-on playbooks. Follow the [Pluralsight setup](../README.md#pluralsight-lab)
+for authentication. The VM creation and destruction commands below apply
+only to local Vagrant labs.
 
 ## Select the certification
 
 ### Create a fresh local lab
 
-The [README's WSL quick start](../README.md#create-a-fresh-lab-from-wsl)
-covers controller activation, Windows consent and the expected SSH and Kubernetes
-checks. Run the commands in the WSL terminal, from the repository directory.
+**A fresh run deletes every managed lab VM and its writable disks.** It
+creates only the guests selected by the inventory, then configures and
+tests the profile. The controller tools and cached base boxes are shared.
 
-On WSL, create a completely fresh CKAD lab in this order:
+On WSL, follow the [Windows launcher steps](../README.md#create-a-fresh-lab-from-wsl).
+Use `-Certifications ckad` for CKAD. The launcher selects dedicated inventories
+for CCA, LFCS and LFCA. In a comma-separated list, each fresh lab replaces
+the preceding one.
 
-1. Open a WSL terminal in this repository with `ansible-playbook` available on `PATH`.
-2. Run the command below. It checks Hyper-V access and the external lab switch.
-3. If Windows host setup needs elevation, select **Yes** in its consent prompt.
-   An already configured host with active Hyper-V Administrators membership
-   needs no elevation. Leave the terminal open until Ansible finishes.
-4. Check that the run succeeds, then use `kubectl get nodes` from WSL. The
-   launcher prepares the controller kubeconfig automatically.
-
-```bash
-pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Certifications ckad
-```
-
-The launcher selects the inventory and profile and runs
-`setup/fresh_certification.yml`; there is no separate VM-creation command to run.
-If Windows cancels the consent prompt, provisioning does not begin. Run the
-command again and accept the prompt. Windows saves the run log at
-`%LOCALAPPDATA%\Temp\kubeadm-hyperv\ckad-fresh.log`.
-
-On macOS, or on WSL with Hyper-V, its external lab switch and active Hyper-V
-Administrators membership already configured, run Ansible from the repository directory:
+On macOS or an already configured Hyper-V host, run the fresh playbook
+directly with the matching inventory and profile.
 
 ```bash
 ansible-playbook -i setup/inventory setup/fresh_certification.yml -e @profiles/certifications/ckad.yml
 ```
 
-When splitting a Bash or Zsh command across lines, `\` must be the last character
-on its line, immediately before the newline. Use the single-line form above to
-avoid copying spaces after it.
-
-This deletes the previous managed certification VMs and their writable disks,
-creates clean guests from the cached OS image, verifies their new VM identities
-and CPU stability, and then installs the selected environment. Only one
-certification's VMs remain. Controller tools and immutable download caches are
-shared; installed guest packages, workloads and practice data are recreated.
-
-Use a comma-separated list such as `-Certifications ckad,kca,cba` to test several
-environments sequentially. Each entry replaces the preceding environment; the
-batch stops at its first failure. The helper selects the dedicated CCA, LFCS or
-LFCA inventory automatically. CKA HA is opt-in.
-
 ### Configure an existing lab
 
-To reconcile an existing environment without replacing its VMs, the guest setup
-entry point remains available. Its guests must already be running and reachable
-over SSH; it does not create or start VMs. After lab cleanup, run the fresh
-workflow above first. For Pluralsight, allocate a new provider lab and
-use this entry point with its inventory. The profile builds the base, installs
-its selected components in dependency order, and runs its functional checks:
+Use `setup/certification_lab.yml` on running, SSH-accessible hosts. It
+prepares clients, builds or checks the base cluster, installs the profile's
+components and runs its functional checks. For Linux it prepares the selected
+guest and runs the Linux checks.
 
 ```bash
 ansible-playbook -i setup/inventory setup/certification_lab.yml \
   -e @profiles/certifications/ckad.yml
 ```
 
-For a fresh Kubernetes lab, add `-e rebuild_lab=true`. This resets the selected
-inventory's cluster before rebuilding it; use a disposable practice cluster.
-Choose one certification at a time. Each profile fixes compatible tool versions
-rather than installing whichever release happens to be newest that day.
+To reset Kubernetes on existing hosts, add `-e rebuild_lab=true` only when
+you intend to discard the cluster state. For a routine cloud restart, use
+the [resume command](practical-labs.md#resume-after-each-four-hour-stop).
 
 Both fresh and existing-environment entry points validate the selection before
 changing hosts. Preview the same checks locally with:
@@ -115,6 +85,12 @@ the optional CKA HA lab, and the corresponding Linux inventory for LFCS/LFCA.
 The existing-environment entry point routes these topologies automatically.
 Use `-e run_certification_checks=false` for installation-only reconciliation;
 the matching test playbook runs the functional checks separately.
+
+### Profile installation order
+
+The table lists the steps after base setup. [Component selection](../setup/addons/certification_components.yml)
+installs storage before monitoring, then processes the remaining components
+in the order defined by `native_stack_components` in [common.yml](../setup/vars/common.yml).
 
 | Certification | Prerequisites and component order | Practice focus |
 | --- | --- | --- |
@@ -132,7 +108,7 @@ the matching test playbook runs the functional checks separately.
 | OTCA — OpenTelemetry Certified Associate | OpenTelemetry Collector | OTLP receivers, processors, logs, metrics, traces, API/SDK instrumentation and telemetry debugging. |
 | KCA — Kyverno Certified Associate | Kyverno controllers and matching controller-side CLI | Mutation, validation, CEL policies, generation, image verification and policy testing. |
 | CNPA — Cloud Native Platform Engineering Associate | Argo CD → Backstage | Developer portal, self-service, GitOps delivery, platform concepts and governance. |
-| CNPE — Certified Cloud Native Platform Engineer | Controller supply-chain clients → worker Buildah → metrics → Argo CD → Istio → monitoring → audit logging → storage → Traefik → Workflows → Rollouts → Collector → Kyverno → Crossplane → Backstage | Platform APIs, delivery, self-service, operations, observability, security and policy. Uses the compatible Kubernetes 1.36 profile. |
+| CNPE — Certified Cloud Native Platform Engineer | Controller supply-chain clients → worker Buildah → metrics → Argo CD → Istio → storage → monitoring → audit logging → Traefik → Workflows → Rollouts → Collector → Kyverno → Crossplane → Backstage | Platform APIs, delivery, self-service, operations, observability, security and policy. [CNPE readiness test](practical-labs.md#cnpe-readiness-test) using Kubernetes 1.37. |
 | LFCS — Linux Foundation Certified System Administrator | Dedicated AlmaLinux guest; no Kubernetes | SELinux, users/ACLs, services, time, packages, networking, LVM/filesystems, containers, libvirt and recovery. |
 | LFCA — Linux Foundation Certified IT Associate | Dedicated Ubuntu 24.04 LTS guest; no Kubernetes | Learning environment for the knowledge-based exam: Linux, APT/dpkg, services, networking, security, Git, containers, cloud and project-management concepts. |
 
@@ -164,43 +140,11 @@ main VMs, then select the next certification profile with `rebuild_lab=true`.
 
 ### LFCS and LFCA Linux guests
 
-Use `inventories/lfcs.ini` with `setup/hosts/linux_vms.yml` to create the optional
-2 CPU, 2 GB guest. On Windows, pass that inventory and playbook to the same
-Hyper-V helper. This stops the three main Kubernetes VMs while
-the Linux-only guest is selected. Once the guest is running:
+Use [the Linux guide](linux-certifications.md#prepare-and-connect) to start an
+individual guest, connect over SSH and run its checks. The targeted playbook
+stops the three main Kubernetes VMs and preserves the other Linux guest.
 
-```bash
-ansible-playbook -i inventories/lfcs.ini setup/certification_lab.yml \
-  -e @profiles/certifications/lfcs.yml
-```
-
-LFCS keeps SELinux enforcing; LFCA uses Ubuntu's AppArmor and UFW. Practice services and storage use the dedicated Linux
-guest so that Linux administration exercises cannot change the Kubernetes hosts.
-The storage checks create a small sparse loop device, verify LVM growth and
-filesystem persistence, and remove that device afterwards.
-
-Run one of these commands from the repository directory in WSL or macOS:
-
-```bash
-ssh -i artifacts/vagrant/id_ed25519 vboxuser@192.168.101.40  # LFCS
-ssh -i artifacts/vagrant/id_ed25519 vboxuser@192.168.101.41  # LFCA
-```
-
-After connecting, run `sudo -i` inside the guest for administration exercises.
-Each VM must be running. Use `inventories/lfca.ini` and the LFCA profile for the
-LFCA guest. `setup/hosts/linux_vms.yml` starts the selected Linux guest and stops
-the main Kubernetes VMs; it preserves other Linux guests.
-`setup/fresh_certification.yml` instead deletes all managed VMs before creating
-the selected certification environment.
-
-The [Linux study guide](linux-certifications.md) maps all LFCS objectives to
-prepared tools and exercises. LFCS uses AlmaLinux for the RHEL-family skills;
-LFCA uses Ubuntu LTS for Debian-family practice. LFCA is a multiple-choice exam,
-so its automated checks validate the learning environment rather than exam tasks.
-The [practical lab guide](practical-labs.md) covers task-driven LFCS, CKA, CKS, CNPE
-and CKAD workflows, with verification and cleanup.
-
-| Area | AlmaLinux / Rocky Linux | Ubuntu Server |
+| Area | LFCS on AlmaLinux | LFCA on Ubuntu Server |
 | --- | --- | --- |
 | Packages | `dnf`, `rpm` | `apt`, `dpkg` |
 | Apache service | `httpd` | `apache2` |
@@ -213,8 +157,8 @@ Pass the selected inventory to each command, and run the listed files in order.
 
 ### Kubernetes administration and development
 
-The base cluster is sufficient to begin CKA and CKAD exercises. Add metrics only
-when practising resource metrics, `kubectl top`, or autoscaling:
+The CKA and CKAD profiles include Metrics Server, dynamic storage and Traefik.
+On a base-only cluster, install Metrics Server for `kubectl top` and autoscaling.
 
 ```bash
 ansible-playbook setup/addons/certification_addons.yml -e install_metrics_server=true
@@ -264,7 +208,7 @@ a second monitoring stack unless the exercise calls for it.
 
 ### Security
 
-Run the tool for the current exercise rather than installing them all:
+For standalone practice, select the command that matches the exercise.
 
 ```bash
 ansible-playbook setup/security/apparmor.yml
@@ -325,15 +269,16 @@ with CEL policies before attempting an upgrade or high availability exercise.
 
 ## Controller clients
 
-Run the clients from WSL or macOS, using the selected lab's kubeconfig. Profile
-setup installs only the clients required by its selected components. Installed
-clients can be shared between fresh labs; they run when invoked.
-See [service access](../README.md#optional-playbooks) for initialized logins,
+Full Kubernetes profiles run [controller tools](../setup/hosts/controller_tools.yml)
+on WSL or macOS. The selective `setup/cnpe_tools.yml` workflow assumes you
+have installed the clients needed for your exercise. Use the same clients
+across labs with the selected Kubernetes context.
+See [service access](../README.md#service-access) for initialized logins,
 active UI endpoints and access refresh commands.
 
 | Selected component | Controller clients |
 | --- | --- |
-| Kubernetes base | `kubectl`, Helm and crane |
+| Full Kubernetes certification profile | `kubectl`, Helm and Crane |
 | CKA, CKAD, CKS and CNPE practice | Kustomize |
 | Argo CD | `argocd` and Kustomize |
 | Argo Workflows | `argo` |
@@ -385,15 +330,16 @@ labs when exercises require incompatible Kubernetes versions or CNIs.
 To replace the current local certification environment with a clean minimal
 Kubernetes cluster, run `setup/fresh_cluster.yml` with the home inventory. On
 Windows, pass `-LabPlaybook setup/fresh_cluster.yml` to the
-Hyper-V helper. This removes the selected certification's VMs and writable
-disks, recreates the three main guests, and verifies the functional base.
+Hyper-V helper. This removes **all managed VMs and their writable disks**, recreates the
+three main guests and verifies the functional base.
 
 ```bash
 ansible-playbook setup/cluster/verify_cluster.yml
 ansible-playbook setup/maintenance/space_cleanup.yml
 ```
 
-Cleanup removes known image-import staging files and APT archives. It preserves
+Cleanup removes image-import staging files and cleans the APT cache when
+automatic package updates are idle. It preserves
 installed workloads and containerd data. Unused image pruning is opt-in with
 `-e prune_unused_images=true` and may require later downloads.
 
@@ -403,24 +349,16 @@ The [CKS requirements](https://training.linuxfoundation.org/certification/certif
 and [CNPE instructions](https://docs.linuxfoundation.org/tc-docs/certification/important-instructions-cnpe)
 provide the respective exam prerequisites and environment details.
 
-## Recent GitHub study guides
+## GitHub study guides
 
-These repositories were created between **9 November 2025 and 9 November 2026**,
-according to GitHub repository metadata. README revisions identify the material
-reviewed; creation dates can be checked with `gh api repos/OWNER/REPO --jq .created_at`.
+Use these exercises alongside the official curricula. Follow the profile's
+installation order and [version settings](compatibility.md) for this lab.
 
-| Guide | Coverage | Repository created | README revision |
-| --- | --- | --- | --- |
-| [Golden Kubestronaut study guide](https://github.com/slauger/kubestronaut) | Study guides covering all 16 certifications | 31 March 2026 | [7 April 2026](https://github.com/slauger/kubestronaut/commit/846b1cb39159f7fbb45f6197f7e5287a31258b40) |
-| [Golden Kubestronaut learning path](https://github.com/pmady/golden-kubestronaut-learning) | Certification chapters and study sequence | 18 December 2025 | [4 January 2026](https://github.com/pmady/golden-kubestronaut-learning/commit/c0cdcca28b82bd6b7da2824479f4eb7a3d0583af) |
-| [CNPE practice platform](https://github.com/rbstp/cnpe-exam-prep) | Platform APIs, delivery, operations, observability and security exercises | 22 August 2026 | [17 September 2026](https://github.com/rbstp/cnpe-exam-prep/commit/a1fcb7e6cb1f78f08bf30cbecddbe24ab851d3a4) |
-| [CAPA study guide](https://github.com/msahihi/CAPA-study-guide) | Argo CD, Workflows, Rollouts and Events domains and labs | 26 January 2026 | [13 February 2026](https://github.com/msahihi/CAPA-study-guide/commit/f509a371f6fae23e769915c9e123e3b4b1fd18b3) |
-| [KCNA study guide](https://github.com/msahihi/KCNA-study-guide) | Kubernetes and cloud native fundamentals | 25 January 2026 | [25 January 2026](https://github.com/msahihi/KCNA-study-guide/commit/8239cd9973c6c479f9833f4798cb7802e6f3aded) |
-| [KCSA study guide](https://github.com/msahihi/KCSA-study-guide) | Security concepts and Kubernetes security domains | 13 March 2026 | [13 March 2026](https://github.com/msahihi/KCSA-study-guide/commit/a0ef100adddd583b5dd9f7d3fe3ba828da6f7488) |
-| [LFCS multi-distribution practice lab](https://github.com/Zeukkari/lfcs-test-lab) | Domain notes and Ubuntu/Rocky/SUSE exercises, including multi-node practice | 3 November 2026 | [3 November 2026](https://github.com/Zeukkari/lfcs-test-lab/commit/20ad32e997043b1d81484e85e288c6720bd34e15) |
-
-Use these for practice alongside the official curricula. A recent creation date
-does not establish curriculum accuracy or compatibility with this lab's versions.
-Select the playbooks from the certification table above and the tool versions
-from the compatibility table; do not run a guide's entire installation script
-on an existing cluster.
+| Guide | Practice focus |
+| --- | --- |
+| [Golden Kubestronaut](https://github.com/slauger/kubestronaut) | Cross-certification study material |
+| [CNPE practice platform](https://github.com/rbstp/cnpe-exam-prep) | Platform APIs, delivery, operations and security |
+| [CAPA](https://github.com/msahihi/CAPA-study-guide) | Argo CD, Workflows, Rollouts and Events |
+| [KCNA](https://github.com/msahihi/KCNA-study-guide) | Kubernetes and cloud native fundamentals |
+| [KCSA](https://github.com/msahihi/KCSA-study-guide) | Kubernetes and cloud native security |
+| [LFCS multi-distribution lab](https://github.com/Zeukkari/lfcs-test-lab) | Linux administration across distributions |

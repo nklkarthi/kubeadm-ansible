@@ -5,36 +5,46 @@
 | LFCS | AlmaLinux 10.2, DNF/RPM and enforcing SELinux | `vboxuser@192.168.101.40` | 2 CPUs, 2 GB |
 | LFCA | Ubuntu 24.04 LTS, APT/dpkg and AppArmor | `vboxuser@192.168.101.41` | 2 CPUs, 2 GB |
 
-LFCS is a practical administration exam. LFCA is a
-[multiple-choice certification](https://training.linuxfoundation.org/certification/certified-it-associate/);
-its Ubuntu guest supports learning the concepts. Passing an environment check
-does not demonstrate mastery of either syllabus.
+Use the LFCS guest for hands-on administration and the LFCA guest for
+[Linux fundamentals](https://training.linuxfoundation.org/certification/certified-it-associate/).
+Both guests run without Kubernetes.
 
 ## Prepare and connect
 
-Run commands from the repository directory on WSL or macOS with `ansible-playbook` on `PATH`.
-Create only the selected Linux guest, preserving the other Linux guest:
+Run the commands from the repository root on WSL or macOS. Select one of
+the following pairs. The VM playbook stops `master`, `worker-01` and
+`worker-02`, starts the selected Linux VM and preserves the other Linux VM.
+The second command installs packages and runs the checks.
+
+**LFCS on AlmaLinux**
 
 ```bash
 ansible-playbook -i inventories/lfcs.ini setup/hosts/linux_vms.yml
-ansible-playbook -i inventories/lfcs.ini setup/certification_lab.yml \
-  -e @profiles/certifications/lfcs.yml
+ansible-playbook -i inventories/lfcs.ini setup/certification_lab.yml -e @profiles/certifications/lfcs.yml
 ```
 
-For LFCA, replace both `lfcs` paths with `lfca`. On Windows, use this WSL command
-for the VM-creation step if the terminal lacks Hyper-V management privileges:
+**LFCA on Ubuntu**
+
+```bash
+ansible-playbook -i inventories/lfca.ini setup/hosts/linux_vms.yml
+ansible-playbook -i inventories/lfca.ini setup/certification_lab.yml -e @profiles/certifications/lfca.yml
+```
+
+If WSL needs Hyper-V management access, use the launcher for the first
+command and accept the Windows prompt. For LFCA, change the inventory below
+to `inventories/lfca.ini`. Then run the matching second command above.
 
 ```bash
 pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" \
   -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" \
-  -LabRepository "$PWD" -Inventory inventories/lfca.ini \
+  -LabRepository "$PWD" -Inventory inventories/lfcs.ini \
   -LabPlaybook setup/hosts/linux_vms.yml
 ```
 
-Add `-RebuildLinuxVm` to replace only that selected guest and its disk. On macOS,
-pass `-e rebuild_linux_vm=true` to the VM playbook. Afterwards, run the matching
-`setup/certification_lab.yml` command to configure and verify the new OS.
-`setup/fresh_certification.yml` has broader scope: it removes all managed VMs.
+To **replace just the selected guest and its disk**, add `-RebuildLinuxVm`
+to the launcher or `-e rebuild_linux_vm=true` to the `linux_vms.yml` command.
+The separate `setup/fresh_certification.yml` entry point destroys **all**
+managed lab VMs.
 
 Choose one SSH command on the controller:
 
@@ -49,19 +59,15 @@ LFCS virtualization exercises require nested KVM. Vagrant enables its host
 extensions for Hyper-V and for x86 VirtualBox hosts. See the
 [VirtualBox nested virtualization requirements](https://docs.oracle.com/en/virtualization/virtualbox/7.1/user/AdvancedTopics.html).
 On a host/provider without nested KVM support, use another capable Linux host
-for that objective; the KVM readiness check will fail rather than report it covered.
+for the virtualization exercise. The LFCS check requires working KVM.
 
-## LFCS: complete topic and tool map
+## LFCS tools and exercises
 
-The following map follows the
-[official objectives](https://training.linuxfoundation.org/certification/linux-foundation-certified-sysadmin-lfcs/)
-and the [LFCS GitHub guide](https://github.com/Zeukkari/lfcs-test-lab/blob/master/docs/README.md)
-(repository created 3 November 2026). Follow its domain notes and original
-practice scenarios using this lab's addresses and AlmaLinux package names.
-The package declaration is `setup/vars/linux.yml`; `tests/tasks/lfcs_tools.yml`
-checks that the commands are available. Servers such as LDAP, Samba, NFS,
-iSCSI targets and HAProxy are installed for exercises, without creating or
-starting application instances automatically.
+Use the [LFCS objectives](https://training.linuxfoundation.org/certification/linux-foundation-certified-sysadmin-lfcs/)
+and [multi-distribution practice guide](https://github.com/Zeukkari/lfcs-test-lab)
+with the addresses above. [Package selection](../setup/vars/linux.yml) and
+[command checks](../tests/tasks/lfcs_tools.yml) cover the tools in the tables.
+Configure services such as LDAP, Samba, NFS, iSCSI and HAProxy during practice.
 
 ### Operations and deployment — 25%
 
@@ -182,7 +188,7 @@ and deactivating any test LVM/RAID devices, detach it with
 requires reattaching them. Use an fstab loop mount for a filesystem image, or an
 explicit attachment service when practising boot persistence with partitioned images.
 
-## LFCA: study with Ubuntu
+## LFCA study with Ubuntu
 
 Use the [official LFCA objectives](https://training.linuxfoundation.org/certification/certified-it-associate/)
 for the complete knowledge syllabus. Practise the following alongside reading:
@@ -212,16 +218,21 @@ checks cover the full map; they do not execute every manual scenario above.
 Reports are private files under `artifacts/certification-results/`, with the
 actual OS, VM identity and executed check names.
 
-Plain Bash is the baseline. LFCS includes Bash completion and tmux for everyday
-practice; shell frameworks and fzf remain optional. Practise without custom
-shortcuts as well. Reconcile the selected profile to restore its managed baseline;
-rebuild only its VM when a clean OS is required.
+The Linux profiles use Bash. LFCS includes Bash completion and tmux. Rerun the
+matching `setup/certification_lab.yml` command to restore managed settings.
 
 ## Stop, destroy and reclaim space
 
-For all certification VMs, including the Kubernetes cluster, use the README's
-[full lab cleanup command](../README.md#destroy-the-lab-and-reclaim-disk-space).
-The commands below select only the two Linux guests.
+To pause one Linux VM and keep its disk, use the corresponding inventory
+and VM name. For LFCA, replace both occurrences of `lfcs` with `lfca`.
+
+```bash
+ansible-playbook -i inventories/lfcs.ini setup/hosts/vagrant.yml \
+  -e '{"vagrant_nodes":["lfcs"],"vagrant_state":"stopped"}'
+```
+
+Use [the targeted startup command](#prepare-and-connect) to resume. For
+all certification VMs, including Kubernetes, see [full lab cleanup](../README.md#destroy-the-lab-and-reclaim-disk-space).
 
 To finish with both Linux labs, stop and destroy their VMs and writable disks,
 then remove regenerable lab downloads and unused base boxes:
@@ -239,7 +250,8 @@ pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_s
   -LabPlaybook setup/maintenance/linux_cleanup.yml
 ```
 
-This preserves the shared SSH key and private verification reports. It refuses
+The Linux cleanup targets **both** guests even when you pass only the LFCS inventory.
+It preserves the shared SSH key and private verification reports. It refuses
 to force removal of a base box still in use. Recreating a lab downloads its
 removed base box again. To remove completed Homebrew downloads and the pip
 download cache without uninstalling tools or changing `.venv`, run:

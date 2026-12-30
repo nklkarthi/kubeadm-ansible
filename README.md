@@ -1,40 +1,34 @@
 # kubeadm-ansible
 
-Build certification learning environments with Ansible from WSL or macOS.
-Choose a certification profile to install its prerequisites, prepare its clients,
-and verify the resulting lab. Use local Vagrant VMs at home or the Pluralsight
-inventory while travelling.
+Use Ansible from WSL or macOS to build a kubeadm cluster, prepare for a
+certification or set up a Linux guest. Run commands from the repository root. Without `-i`,
+Ansible uses the local inventory in `setup/inventory`.
 
 ## Choose your certification
 
-Start with the [certification guide](docs/certifications.md): it lists every
-supported certification, its profile, installation order and practice scope.
-The [Linux guide](docs/linux-certifications.md) maps every LFCS syllabus objective
-to installed tools and practice material, and explains LFCA's knowledge-based study.
-Use the [practical lab guide](docs/practical-labs.md) for detailed LFCS, CKA, CKS,
-CNPE and CKAD task, verification, failure-recovery and cleanup workflows.
-All five are performance-based certifications that require hands-on practice.
+| Goal | Start here |
+| --- | --- |
+| Practise CNPE on three Pluralsight servers | [Create the cluster and select one tool group](docs/practical-labs.md#cnpe-on-pluralsight) |
+| Check CNPE readiness | [Timed practice across all 18 objectives](docs/practical-labs.md#cnpe-readiness-test) |
+| Return to the same Pluralsight servers | [Resume the cluster](docs/practical-labs.md#resume-after-each-four-hour-stop) |
+| Find an installed dashboard | [Pluralsight browser ports](docs/practical-labs.md#open-the-selected-services) or [home lab URLs](#service-access) |
+| Choose a profile or check the installation order | [Certification guide](docs/certifications.md) |
+| Practise CKA, CKAD, CKS or CNPE tasks | [Hands-on exercises](docs/practical-labs.md) |
+| Prepare LFCS on AlmaLinux or study LFCA on Ubuntu | [Linux lab setup, SSH and exercises](docs/linux-certifications.md) |
+| Create local Kubernetes VMs | [Fresh lab from WSL](#create-a-fresh-lab-from-wsl) or [home lab setup](#home-lab) |
 
-| Learning environment | Inventory | Profile | Guest OS |
-| --- | --- | --- | --- |
-| Kubernetes certification | `setup/inventory` | `profiles/certifications/CERT.yml` | Ubuntu 24.04 LTS |
-| LFCS administration | `inventories/lfcs.ini` | `profiles/certifications/lfcs.yml` | AlmaLinux 10.2 |
-| LFCA fundamentals | `inventories/lfca.ini` | `profiles/certifications/lfca.yml` | Ubuntu 24.04 LTS |
-
-Use this study cycle: **select a profile → create the lab → connect → practise
-the guide's exercises → verify → reset when a fresh environment is needed**.
-The automated checks verify the environment and representative workloads;
-they are not exam simulators or a substitute for completing the exercises.
+Use one certification environment at a time. The checks exercise representative
+workloads. Use the linked guides for the tasks you need to practise yourself.
 
 ## Requirements
 
-- Controller: macOS or WSL, Python 3.12–3.14, Ansible, and `kubectl`.
+- Run Ansible from macOS or WSL. Kubernetes labs also need `kubectl` on the controller.
 - Kubernetes guests: Ubuntu 22.04 or newer, unique hostnames/MACs, SSH access, and sudo.
 - Home VM defaults: Ubuntu 24.04 LTS, 2 CPUs and 4 GB RAM per Kubernetes node.
 - Guest addresses must be stable and reachable from each other and the controller.
 - Pod and service networks must not overlap the guest networks.
-- Homebrew on the controller manages Helm, crane, Vagrant and selected certification CLIs.
-- The controller-tools playbook installs missing tools and verifies their tested version pins.
+- Full Kubernetes profiles use Homebrew to install missing clients and check their versions.
+- For the Pluralsight CNPE tool groups, put `kubectl` and Helm on `PATH`. See the [tool requirements](docs/compatibility.md#controller-tools).
 - Optional: sign in with `gh auth login` on the controller to use authenticated,
   checksummed GitHub release downloads. GitHub credentials stay on the controller.
 - Home VM management uses Vagrant and Homebrew, with native Hyper-V on Windows
@@ -42,28 +36,20 @@ they are not exam simulators or a substitute for completing the exercises.
 
 [Kubeadm's minimum](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/#before-you-begin)
 is 2 GB RAM per machine and 2 CPUs for each control plane. The home defaults
-provide additional room for certification workloads; 4 GB is not a kubeadm
-requirement. Workers keep 2 CPUs as a lab choice. Review workload requests,
+provide additional room for certification workloads. Workers keep 2 CPUs
+as a lab choice. Review workload requests,
 available memory, memory pressure and eviction events before reducing VM RAM.
-CNPE selects a 6 GB control plane for its larger collection of Kubernetes APIs;
-its workers retain the 4 GB default.
+CNPE uses a 6 GB control plane and keeps the 4 GB worker default.
 Pass `-e @profiles/certifications/cnpe.yml` when starting these VMs through
 `setup/hosts/vagrant.yml` outside the certification entry point.
 The dedicated LFCS and LFCA guests use 2 CPUs and 2 GB each without Kubernetes.
 
-Use an existing Ansible installation on your controller's `PATH`. If you want
-the pinned development tools, create and activate a repository-local environment:
+Use the Ansible installation already on your `PATH`. For Homebrew, install
+`ansible` and `kubernetes-cli` if missing. The validation script also needs
+`ansible-lint`. [requirements-dev.txt](requirements-dev.txt) lists the optional
+pinned Python development packages.
 
-```bash
-python3.14 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-```
-
-Ubuntu controllers need the matching `python3.14-venv` package to create this
-optional environment. The full validation script also requires `ansible-lint`.
-
-Certification profiles prepare their clients on the WSL or macOS controller.
+Kubernetes certification profiles prepare their clients on the WSL or macOS controller.
 To prepare clients separately from VM creation, select the same profile:
 
 ```bash
@@ -89,6 +75,10 @@ define **how**, and tests verify the deployed environment.
 | `profiles/certifications/` | Certification component selection and study topics |
 | `setup/fresh_certification.yml` | Delete the previous managed VMs, create fresh guests, then install and test the selected certification |
 | `setup/certification_lab.yml` | Configure an existing environment; selects the Linux or Kubernetes workflow |
+| `setup/cluster/resume_cluster.yml` | Check an existing cluster after starting the same hosts |
+| `setup/cluster/fetch-kubeconfig.yml` | Update the selected context in the controller's kubeconfig |
+| `setup/cnpe_tools.yml` | Install selected CNPE tools and dependencies on a running cluster |
+| `setup/hosts/client_access.yml` | Refresh access details for installed components |
 | `setup/validate_profile.yml` | Check profile, inventory, component dependencies and topology locally before provisioning |
 | `setup/linux_certification.yml` | Linux tools, services and functional checks |
 | `setup/kubernetes_certification.yml` | Kubernetes, selected add-ons, client initialization and certification checks |
@@ -96,9 +86,10 @@ define **how**, and tests verify the deployed environment.
 | `setup/hosts/` | VM lifecycle, guest preparation and controller clients |
 | `setup/cluster/`, `setup/addons/`, `setup/security/` | Kubernetes bootstrap and optional workload/security installers |
 | `setup/tasks/`, `setup/templates/` | Shared configuration tasks and resource templates |
-| `setup/vars/common.yml`, `setup/vars/linux.yml` | Tool versions and shared settings; Linux packages, services and syllabus commands |
+| `setup/vars/common.yml`, `setup/vars/cnpe_tools.yml`, `setup/vars/linux.yml` | Shared defaults, CNPE release settings and Linux packages |
 | `setup/maintenance/` | Cluster status, reset, recovery and expendable-cache cleanup |
 | `tests/linux.yml`, `tests/certification.yml`, `tests/tasks/` | Live environment checks and certification-specific scenarios |
+| `tests/gitops.yml`, `tests/ci.yml` | Run a single GitOps or CNPE tool exercise |
 | `scripts/validate_playbooks.sh` | Syntax, lint and local semantic validation |
 | `scripts/vagrant.sh`, `scripts/hyperv_setup.ps1` | VM command wrapper and Windows VM-lifecycle launch option |
 | `docs/` | Human study workflows, syllabus mapping and compatibility references |
@@ -112,16 +103,14 @@ Run the following in **WSL Bash or Zsh**, from the directory containing this
 README. Use this workflow when the VMs do not exist, including after cleanup,
 or when you want to replace the previous certification environment.
 
-1. Run the commands below with `ansible-playbook` available in WSL. The launcher
-   uses the repository `.venv` when present and otherwise resolves Ansible on the WSL `PATH`.
-2. The launcher checks Hyper-V access and the external lab switch. It reuses
-   active Hyper-V Administrators membership on an already configured host.
-3. If host setup requires Windows elevation, select **Yes** in the administrator
-   consent prompt. Leave the terminal open while Ansible creates the guests,
-   installs the selected certification and runs its functional checks.
-4. After a successful run, use `kubectl get nodes` from WSL. The launcher also
-   prepares your kubeconfig. For later configuration changes, use
-   `setup/certification_lab.yml` with the same profile.
+A fresh run **destroys all managed lab VMs and their writable disks**. To
+preserve running labs, use [existing lab setup](#configure-or-test-an-existing-lab)
+or the [targeted Linux workflow](docs/linux-certifications.md#prepare-and-connect).
+
+The launcher uses `.venv/bin/ansible-playbook` if present, otherwise Ansible
+on the WSL `PATH`. It checks Hyper-V access and the external lab switch. If
+Windows requests administrator consent, select **Yes** and keep the terminal
+open until provisioning and certification checks finish.
 
 ```bash
 pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/hyperv_setup.ps1)" -StartLab -WslDistribution "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -LabRepository "$PWD" -Certifications ckad
@@ -156,13 +145,6 @@ Administrators membership active, you can also run the fresh entry point directl
 ```bash
 ansible-playbook -i setup/inventory setup/fresh_certification.yml -e @profiles/certifications/ckad.yml
 ```
-
-A fresh certification run deletes **all managed lab VMs and their writable disks**,
-then creates only the selected environment. To keep the other Linux guest, use
-the targeted Linux workflow in the [Linux guide](docs/linux-certifications.md).
-Normal configuration runs use `setup/certification_lab.yml` and require running,
-SSH-accessible guests; they do not create or start VMs. After destroying the lab,
-use the fresh workflow first.
 
 ### Destroy the lab and reclaim disk space
 
@@ -272,8 +254,7 @@ it refreshes the controller's trusted host keys through the managed connections.
 
 The VM must be running before SSH can connect. Windows home VMs appear in
 **Hyper-V Manager** with names beginning `kubeadm-`; macOS VirtualBox-provider
-VMs appear in **VirtualBox Manager**. Vagrant uses the same guest account and key
-for managed SSH access.
+VMs appear in **VirtualBox Manager**.
 
 Ansible runs on WSL or macOS and configures the guests over SSH. In playbook
 output, `localhost` means that controller; `guest -> localhost` marks work
@@ -321,15 +302,9 @@ selected machines in this Vagrant project.
 
 ### Pluralsight lab
 
-Run the cloud playbooks from the repository directory on macOS or WSL. On a Mac
-with Homebrew configured on your shell's `PATH`, install the controller tools:
-
-```bash
-brew install ansible kubernetes-cli
-```
-
-The Mac needs SSH access to the Ubuntu guests. Local VM managers are only used
-for home labs. [Ansible control node requirements](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html#control-node-requirements) · [Homebrew installation](https://docs.brew.sh/Installation)
+Run the cloud playbooks from WSL or macOS. The cloud inventory uses SSH
+and needs no local VM manager. For a base cluster, install any missing
+controller tools with `brew install ansible kubernetes-cli`.
 
 The [CNPE Pluralsight workflow](docs/practical-labs.md#cnpe-on-pluralsight)
 covers fresh setup, tool selection, and resuming the same servers after the
@@ -341,14 +316,19 @@ controller. Each `ansible_host` is the public DNS name assigned by Pluralsight.
 Kubeadm registers fresh nodes as `kubeadm-master`, `kubeadm-worker1`, and
 `kubeadm-worker2`. Both controllers use the same DNS names when public IPs
 change. Ansible connects as `cloud_user` and writes a `pluralsight-kubeadm`
-context to `~/.kube/config`. Use your local SSH agent or SSH config for
-authentication and enter the sudo password at the prompt. For password-based
-SSH, set `ANSIBLE_PASS` in the controller's environment. The inventory uses the
-same password for sudo unless `ANSIBLE_BECOME_PASS` is set. Existing shells
-that use `ANSIBLE_PASSWORD` can keep using it. Omit the prompt flags for
-passwords supplied through the environment.
-With neither variable set, use `--ask-pass` for password-based SSH and
-`--ask-become-pass` for sudo.
+context to `~/.kube/config`.
+
+- For SSH keys, use your local SSH agent or SSH config.
+- For password login, set `ANSIBLE_PASS` or `ANSIBLE_PASSWORD` in the
+  controller environment. The inventory uses the same password for sudo
+  unless you set `ANSIBLE_BECOME_PASS`.
+- To enter passwords interactively, add `--ask-pass` to the ping and playbook
+  commands for SSH and `--ask-become-pass` to playbooks that require sudo.
+
+The following builds a **base-only Kubernetes 1.37** cluster on empty servers.
+For CAPA or CCA, use [Kubernetes 1.36](#kubernetes-versions) from the
+start. CCA also requires Cilium. If you plan to run a full certification
+profile, let that profile bootstrap the cluster.
 
 ```bash
 ansible -i inventories/pluralsight.ini cloud_servers -m ansible.builtin.ping
@@ -375,7 +355,7 @@ cert-manager, and Rancher releases:
 
 ```bash
 ansible-playbook -i inventories/pluralsight.ini setup/kube_cluster.yml \
-  -e @profiles/kubernetes-1.36.yml --ask-become-pass
+  -e @profiles/kubernetes-1.36.yml -e download_via_controller=true
 ```
 
 Bootstrap does not upgrade or downgrade an existing Kubernetes minor. Kubernetes
@@ -385,7 +365,8 @@ procedure for an existing cluster.
 ## Access the selected cluster
 
 Bootstrap fetches the current credentials, preserves other contexts, and selects
-`vbox-kubeadm` or `pluralsight-kubeadm`. To refresh credentials after rebuilding:
+`vbox-kubeadm` or `pluralsight-kubeadm`. To refresh the **home lab** credentials
+after rebuilding, run the following commands.
 
 ```bash
 ansible-playbook setup/cluster/fetch-kubeconfig.yml
@@ -394,12 +375,19 @@ kubectl get pods -A
 kubectl config get-contexts
 ```
 
-For Pluralsight, use the cloud inventory to fetch the initial credentials or
-refresh them after a deliberate rebuild. This selects the local context and
-verifies that it can list nodes.
+For Pluralsight, start the **same servers** and run the first command below.
+It checks SSH, API readiness, nodes, networking and DNS, then lists pods and
+volume claims. It uses a private kubeconfig in `artifacts/` for these checks.
 
 ```bash
-ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml --ask-become-pass
+ansible-playbook -i inventories/pluralsight.ini setup/cluster/resume_cluster.yml
+```
+
+On a new controller or after replacing the cluster, use the following command
+to update `~/.kube/config`, select the cloud context and verify access.
+
+```bash
+ansible-playbook -i inventories/pluralsight.ini setup/cluster/fetch-kubeconfig.yml
 ```
 
 ### Pluralsight SSH host keys
@@ -470,9 +458,9 @@ ansible-playbook setup/addons/certification_addons.yml -e install_kube_bench=tru
 ansible-playbook setup/cluster/verify_cluster.yml
 ```
 
-Metrics-server's lab-only insecure kubelet TLS flag requires
-`-e metrics_server_insecure_tls=true`. Certification setup refreshes the Kubernetes
-context and authenticates the Argo CD CLI against the current installation.
+Metrics Server uses the kubelet serving certificates issued during bootstrap.
+Full profiles refresh the Kubernetes context and authenticate the Argo CD CLI
+when Argo CD is selected.
 Rancher requires an
 explicit `rancher_host` and `bootstrap_password`; use Ansible Vault for secrets.
 Gitea upgrades require a database backup and `allow_gitea_upgrade=true`.
@@ -534,10 +522,11 @@ Use the same hostname after restarting the servers.
 For **local VMs**, Istio uses 30088 for HTTP and 30444 for HTTPS.
 Argo CD uses 30080 for HTTP and 30443 for HTTPS.
 
-After certification setup, read `artifacts/access/current.yml` for the active
-URLs and client context. Login details are written only to
-`artifacts/access/credentials.yml` (mode `0600`, ignored by Git). Fresh VM creation
-replaces these credentials; bookmarks use the same node address.
+Full certification setup runs `setup/hosts/client_access.yml`. The selective
+CNPE installer configures Services directly. To refresh logins after a
+selective install, follow the [access commands](docs/practical-labs.md#open-the-selected-services).
+Each access run replaces `artifacts/access/current.yml` and
+`artifacts/access/credentials.yml` for its selection. Keep these files private.
 
 | Interface | Home lab URL | Sign-in |
 | --- | --- | --- |
@@ -582,7 +571,8 @@ after extraction. Run cleanup after image imports or package installation:
 ansible-playbook setup/maintenance/space_cleanup.yml
 ```
 
-Cleanup preserves workloads and containerd data. Add
+Cleanup removes staging archives and clears cached APT packages when automatic
+updates are idle. It preserves workloads and containerd data. Add
 `-e prune_unused_images=true` only when unused images can be downloaded again.
 To finish with disposable Linux labs, use
 `setup/maintenance/linux_cleanup.yml` as described in the
@@ -604,7 +594,7 @@ ansible-playbook -i setup/inventory setup/hosts/vagrant.yml -e vagrant_state=sto
 
 This powers off only `master`, `worker-01` and `worker-02`; Windows/WSL stays
 available and other certification guests keep their current state. It does not drain pods or
-destroy VMs. Tomorrow, start the same guests and verify the existing cluster:
+destroy VMs. To resume, start the same guests and verify the existing cluster:
 
 ```bash
 ansible-playbook -i setup/inventory setup/hosts/vagrant.yml -e vagrant_state=started
@@ -637,15 +627,8 @@ volumes also block a drain by default. Set
 `drain_delete_emptydir_data=true` or `drain_force=true` only when required by the
 exercise. `target_nodes` accepts inventory addresses or Kubernetes hostnames.
 
-A failed drain can leave nodes `SchedulingDisabled`. If that happened before
-an overnight stop, restore scheduling while the cluster is still running:
-
-```bash
-ansible-playbook -i setup/inventory setup/maintenance/cluster-maintenance.yml -e action=startup
-```
-
-Then use `vagrant_state=stopped` above. If the VMs are already off, start them
-first, run the uncordon command, and verify the cluster.
+If a drain fails, inspect `kubectl get nodes` for `SchedulingDisabled`.
+Use `action=startup` with the same target to restore scheduling when ready.
 
 `setup/maintenance/kube_reset.yml` resets the selected cluster. It does not erase the whole
 containerd store; optional unused-image pruning uses `reset_prune_images=true`.
