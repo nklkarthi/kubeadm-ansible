@@ -88,6 +88,14 @@
       when: istio_settings.changed or installed_istiod.stdout | length == 0 or (':' ~ istio_version) not in
         installed_istiod.stdout
     - name: Set stable ingress gateway NodePorts
+      vars:
+        # Replace the cloud port list so Istio cannot allocate extra public NodePorts.
+        lab_http:
+          - {name: http2, port: 80, targetPort: 8080, nodePort: '{{ istio_http_port | int }}'}
+        local_ports:
+          - {port: 15021, nodePort: 31021}
+          - {port: 80, nodePort: '{{ istio_http_port | int }}'}
+          - {port: 443, nodePort: '{{ istio_https_port | int }}'}
       ansible.builtin.command:
         argv:
           - kubectl
@@ -96,11 +104,9 @@
           - istio-ingressgateway
           - -n
           - istio-system
-          - --type=strategic
+          - '--type={{ "merge" if pluralsight_lab else "strategic" }}'
           - -p
-          - '{{ {''spec'': {''type'': ''NodePort'', ''ports'': [{''port'': 15021, ''nodePort'': 31021}, {''port'':
-            80, ''nodePort'': istio_http_port | int}, {''port'': 443, ''nodePort'': istio_https_port | int}]}}
-            | to_json }}'
+          - '{{ {"spec": {"type": "NodePort", "ports": lab_http if pluralsight_lab else local_ports}} | to_json }}'
       register: istio_ports
       changed_when: '''(no change)'' not in istio_ports.stdout'
     - name: Wait for deployment/istiod
@@ -125,5 +131,8 @@
           - istio-system
           - --timeout=300s
       changed_when: false
+    - name: Provide Prometheus for the standalone Flagger exercise
+      ansible.builtin.include_tasks: ../tasks/istio_prometheus.yml
+      when: cnpe_istio_prometheus
   vars_files:
     - ../vars/common.yml

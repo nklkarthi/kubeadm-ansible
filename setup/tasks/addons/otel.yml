@@ -1,4 +1,13 @@
 ---
+- name: Inspect available telemetry backends for the CNPE collector
+  ansible.builtin.command:
+    argv: [kubectl, -n, '{{ item.namespace }}', get, svc, '{{ item.name }}', --ignore-not-found, -o, name]
+  loop:
+    - {namespace: jaeger, name: jaeger}
+    - {namespace: '{{ cnpe_prometheus_namespace }}', name: '{{ cnpe_prometheus_service }}'}
+  register: otel_backends
+  changed_when: false
+  when: certification | default('') == 'cnpe'
 - name: Install the selected OpenTelemetry Collector
   ansible.builtin.include_tasks: ../helm_release.yml
   vars:
@@ -7,6 +16,11 @@
     helm_chart_name: opentelemetry-collector
     helm_chart_version: '{{ tool_versions.otel_chart }}'
     helm_chart_source: '{{ helm_chart_sources.otel }}'
+    otel_trace_endpoint: >-
+      {{ otel_jaeger_endpoint | default('jaeger.jaeger.svc:4317'
+      if otel_backends.results[0].stdout | default('') | length > 0 else '') }}
+    otel_prometheus_enabled: >-
+      {{ otel_prometheus_scrape | default(otel_backends.results[1].stdout | default('') | length > 0) | bool }}
     helm_values:
       mode: deployment
       fullnameOverride: otel-collector
@@ -23,6 +37,10 @@
           cpu: 500m
           memory: 256Mi
       ports:
+        metrics:
+          enabled: '{{ otel_prometheus_enabled }}'
+          containerPort: 8889
+          servicePort: 8889
         jaeger-compact:
           enabled: false
         jaeger-thrift:
@@ -31,6 +49,10 @@
           enabled: false
         zipkin:
           enabled: false
+      serviceMonitor:
+        enabled: '{{ otel_prometheus_enabled }}'
+        extraLabels:
+          release: kube-prometheus-stack
       alternateConfig:
         extensions:
           health_check:
@@ -49,20 +71,21 @@
             spike_limit_mib: 32
           batch:
             timeout: 1s
-        exporters:
-          debug:
-            verbosity: detailed
+        exporters: >-
+          {{ {'debug': {'verbosity': 'basic' if pluralsight_lab and certification | default('') == 'cnpe' else 'detailed'}}
+          | combine({'otlp/jaeger': {'endpoint': otel_trace_endpoint, 'tls': {'insecure': true}}} if otel_trace_endpoint else {})
+          | combine({'prometheus': {'endpoint': '0.0.0.0:8889', 'enable_open_metrics': true}} if otel_prometheus_enabled else {}) }}
         service:
           extensions: [health_check]
           pipelines:
             traces:
               receivers: [otlp]
               processors: [memory_limiter, batch]
-              exporters: [debug]
+              exporters: '{{ ["debug"] + (["otlp/jaeger"] if otel_trace_endpoint else []) }}'
             metrics:
               receivers: [otlp]
               processors: [memory_limiter, batch]
-              exporters: [debug]
+              exporters: '{{ ["debug"] + (["prometheus"] if otel_prometheus_enabled else []) }}'
             logs:
               receivers: [otlp]
               processors: [memory_limiter, batch]

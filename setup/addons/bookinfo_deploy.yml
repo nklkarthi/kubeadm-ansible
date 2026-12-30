@@ -2,6 +2,7 @@
 - name: Deploy the version-matched Istio Bookinfo sample
   hosts: '{{ control_plane_hosts }}[0]'
   become: true
+  gather_facts: false
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
   vars:
@@ -32,6 +33,9 @@
       vars:
         manifest_url: https://raw.githubusercontent.com/istio/istio/{{ istio_version }}/samples/bookinfo/platform/kube/bookinfo.yaml
         manifest_name: bookinfo-{{ istio_version }}-workloads
+        manifest_image_mirror:
+          source: registry.istio.io/release/examples-bookinfo-
+          target: docker.io/istio/examples-bookinfo-
     - name: Reconcile Bookinfo gateway
       ansible.builtin.include_tasks: ../tasks/download_apply.yml
       vars:

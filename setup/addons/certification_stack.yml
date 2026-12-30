@@ -1,18 +1,20 @@
 ---
 - name: Install the explicitly selected syllabus components
   hosts: '{{ control_plane_hosts }}[0]'
+  gather_facts: false
   become: true
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
   vars_files:
     - ../vars/common.yml
+    - ../vars/cnpe_tools.yml
   tasks:
     - name: Require a known component selection
       ansible.builtin.assert:
         that: certification_addons | default([]) | difference(native_stack_components + playbook_components)
           | length == 0
     - name: Install selected components in dependency order
-      ansible.builtin.include_tasks: ../tasks/addons/{{ stack_component }}.yml
-      loop: '{{ certification_addons | default([]) | select("in", native_stack_components) | list }}'
+      ansible.builtin.include_tasks: '../tasks/addons/{{ "catalog" if stack_component in cnpe_tool_catalog else stack_component }}.yml'
+      loop: '{{ certification_stack_pass | default(native_stack_components) | select("in", certification_addons | default([])) | list }}'
       loop_control:
         loop_var: stack_component

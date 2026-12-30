@@ -1,0 +1,34 @@
+---
+- name: Reconcile the selected pinned CNPE chart
+  ansible.builtin.include_tasks: ../helm_release.yml
+  vars:
+    helm_release_name: '{{ stack_component }}'
+    helm_namespace: '{{ cnpe_tool_catalog[stack_component].namespace }}'
+    helm_chart_name: '{{ cnpe_tool_catalog[stack_component].chart }}'
+    helm_chart_version: '{{ cnpe_tool_catalog[stack_component].version }}'
+    helm_chart_source: '{{ cnpe_tool_catalog[stack_component] }}'
+    helm_values: '{{ cnpe_tool_catalog[stack_component]["values"] }}'
+    helm_run_hooks: '{{ cnpe_tool_catalog[stack_component].hooks | default(false) }}'
+  when: cnpe_tool_catalog[stack_component].chart is defined
+
+- name: Reconcile the selected pinned CNPE manifest
+  when: cnpe_tool_catalog[stack_component].chart is not defined
+  vars:
+    catalog_entry: '{{ cnpe_tool_catalog[stack_component] }}'
+    addon_namespace: '{{ catalog_entry.namespace }}'
+    manifest_name: '{{ stack_component }}-{{ catalog_entry.version }}'
+    manifest_url: '{{ catalog_entry.url }}'
+    manifest_checksum: '{{ catalog_entry.checksum }}'
+    manifest_use_resource_namespaces: true
+  block:
+    - name: Apply the upstream installation manifest
+      ansible.builtin.include_tasks: ../download_apply.yml
+    - name: Wait for each of the installed controllers
+      ansible.builtin.include_tasks: ../helm_workload.yml
+      vars:
+        helm_namespace: '{{ addon_namespace }}'
+      loop: '{{ rendered_manifest["items"] | selectattr("kind", "equalto", "Deployment") | list }}'
+      loop_control:
+        loop_var: helm_workload
+        label: '{{ helm_workload.metadata.name }}'
+      when: not ansible_check_mode

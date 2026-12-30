@@ -13,23 +13,8 @@
         - compatibility
     - name: Check the installed Istio release
       ansible.builtin.import_tasks: ../tasks/istio_access.yml
-    - name: Reconcile the version-matched prometheus sample
-      ansible.builtin.include_tasks: ../tasks/download_apply.yml
-      vars:
-        manifest_url: https://raw.githubusercontent.com/istio/istio/{{ istio_version }}/samples/addons/prometheus.yaml
-        manifest_name: istio-{{ istio_version }}-prometheus
-        addon_namespace: istio-system
-        manifest_patches:
-          - kind: Service
-            name: prometheus
-            value:
-              spec:
-                type: NodePort
-                ports:
-                  - name: prometheus
-                    port: 9090
-                    targetPort: 9090
-                    nodePort: '{{ lab_nodeports.istio_prometheus | int }}'
+    - name: Install the matching mesh Prometheus
+      ansible.builtin.include_tasks: ../tasks/istio_prometheus.yml
     - name: Reconcile the version-matched grafana sample
       ansible.builtin.include_tasks: ../tasks/download_apply.yml
       vars:
@@ -99,7 +84,6 @@
           - --timeout=300s
       changed_when: false
       loop:
-        - prometheus
         - grafana
         - jaeger
         - kiali

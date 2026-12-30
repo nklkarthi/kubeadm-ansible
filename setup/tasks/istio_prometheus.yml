@@ -1,0 +1,35 @@
+---
+- name: Reconcile the version-matched prometheus sample
+  ansible.builtin.include_tasks: download_apply.yml
+  vars:
+    manifest_url: https://raw.githubusercontent.com/istio/istio/{{ istio_version }}/samples/addons/prometheus.yaml
+    manifest_name: istio-{{ istio_version }}-prometheus
+    addon_namespace: istio-system
+    manifest_checksum: '{{ "sha256:429abcb6cb74b6045d8787c66add166aa6ca77889835107bdea8dfb46dd1eca8" if istio_version == "1.31.4" else omit }}'
+    manifest_patches:
+      - kind: Deployment
+        name: prometheus
+        container_resources:
+          prometheus-server:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          prometheus-server-configmap-reload:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+        container_args:
+          prometheus-server:
+            remove: [--storage.tsdb.retention.time=15d]
+            add: [--storage.tsdb.retention.time=4h, --storage.tsdb.retention.size=256MB]
+      - kind: Service
+        name: prometheus
+        value:
+          spec:
+            type: NodePort
+            ports:
+              - name: prometheus
+                port: 9090
+                targetPort: 9090
+                nodePort: '{{ lab_nodeports.istio_prometheus | int }}'
+- name: Wait for the Istio Prometheus deployment
+  ansible.builtin.command: kubectl rollout status deployment/prometheus -n istio-system --timeout=300s
+  changed_when: false

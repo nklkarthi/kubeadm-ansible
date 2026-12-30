@@ -34,26 +34,9 @@
 - name: Prepare Falco only for the selected runtime-security exercises
   import_playbook: security/falco_install.yml
   when: '''falco'' in certification_addons | default([])'
-- name: Prepare selected metrics and CIS tools
-  import_playbook: addons/certification_addons.yml
-  vars:
-    install_metrics_server: '{{ ''metrics'' in certification_addons | default([]) }}'
-    install_kube_bench: '{{ ''kube_bench'' in certification_addons | default([]) }}'
-  when: certification_addons | default([]) | intersect(['metrics', 'kube_bench']) | length > 0
-- name: Prepare Argo CD only for the selected GitOps exercises
-  import_playbook: addons/argocd_install.yml
-  when: '''argocd'' in certification_addons | default([])'
-- name: Prepare Istio only for the selected mesh exercises
-  import_playbook: addons/istio_install.yml
-  when: '''istio'' in certification_addons | default([])'
-- name: Prepare Bookinfo only when the selected exercise uses it
-  import_playbook: addons/bookinfo_deploy.yml
-  when: '''bookinfo'' in certification_addons | default([])'
-- name: Prepare monitoring only for the selected observability exercises
-  import_playbook: addons/prometheus_stack_simple.yml
-  when: '''monitoring'' in certification_addons | default([])'
-- name: Install only the selected syllabus-specific components
-  import_playbook: addons/certification_stack.yml
+
+- name: Install only the selected certification components
+  import_playbook: addons/certification_components.yml
 - name: Initialize clients and service access for the selected certification
   import_playbook: hosts/client_access.yml
 - name: Test the selected certification environment

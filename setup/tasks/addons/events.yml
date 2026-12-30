@@ -7,6 +7,7 @@
   ansible.builtin.include_tasks: ../download_apply.yml
   vars:
     addon_namespace: argo-events
+    manifest_checksum: '{{ manifest_checksums.events }}'
     manifest_name: events-{{ tool_versions.argo_events }}
     manifest_url: https://raw.githubusercontent.com/argoproj/argo-events/{{ tool_versions.argo_events }}/manifests/install.yaml
     manifest_patches:
@@ -20,16 +21,6 @@
             limits:
               cpu: 500m
               memory: 256Mi
-- name: Wait for the Argo events controllers
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - rollout
-      - status
-      - deployment/{{ item }}
-      - -n
-      - argo-events
-      - --timeout=600s
-  loop:
-    - controller-manager
+- name: Wait for the Argo Events controller
+  ansible.builtin.command: kubectl rollout status deployment/controller-manager -n argo-events --timeout=600s
   changed_when: false

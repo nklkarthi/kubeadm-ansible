@@ -1,0 +1,65 @@
+---
+- name: Ensure the standalone policy lab namespace exists
+  ansible.builtin.include_tasks: ../namespace.yml
+  vars:
+    addon_namespace: opa
+- name: Reconcile the cluster-local OPA service and sample policy
+  ansible.builtin.include_tasks: ../apply_manifest.yml
+  vars:
+    manifest_definition: '{{ opa_object }}'
+    opa_policy: '{{ cnpe_opa_policy | default(opa_default_policy) }}'
+    opa_default_policy: |
+      package cnpe
+
+      default allow := false
+
+      allow if input.environment == "practice"
+  loop:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: opa-policy, namespace: opa}
+      data:
+        practice.rego: '{{ opa_policy }}'
+    - apiVersion: v1
+      kind: Service
+      metadata: {name: opa, namespace: opa}
+      spec:
+        selector: {app: opa}
+        ports:
+          - {name: http, port: 8181, targetPort: http}
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: opa, namespace: opa}
+      spec:
+        replicas: 1
+        selector:
+          matchLabels: {app: opa}
+        template:
+          metadata:
+            labels: {app: opa}
+            annotations:
+              checksum/policy: '{{ opa_policy | hash("sha256") }}'
+          spec:
+            automountServiceAccountToken: false
+            containers:
+              - name: opa
+                image: docker.io/openpolicyagent/opa:{{ tool_versions.opa }}
+                args: [run, --server, --addr=0.0.0.0:8181, /policies/practice.rego]
+                ports:
+                  - {name: http, containerPort: 8181}
+                readinessProbe:
+                  httpGet: {path: /health, port: http}
+                resources:
+                  requests: {cpu: 10m, memory: 32Mi}
+                  limits: {cpu: 250m, memory: 192Mi}
+                volumeMounts:
+                  - {name: policies, mountPath: /policies, readOnly: true}
+            volumes:
+              - name: policies
+                configMap: {name: opa-policy}
+  loop_control:
+    loop_var: opa_object
+    label: '{{ opa_object.kind }}/{{ opa_object.metadata.name }}'
+- name: Wait for the standalone OPA server
+  ansible.builtin.command: kubectl rollout status deployment/opa -n opa --timeout=300s
+  changed_when: false

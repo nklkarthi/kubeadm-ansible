@@ -1,0 +1,58 @@
+---
+- name: Reconcile the workflow UI and executor roles
+  ansible.builtin.include_tasks: apply_manifest.yml
+  vars:
+    manifest_request_timeout: 90s
+    manifest_definition:
+      apiVersion: v1
+      kind: List
+      items:
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata: {name: certification-ui, namespace: argo}
+          automountServiceAccountToken: false
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata: {name: workflow-executor, namespace: argo}
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: certification-ui, namespace: argo}
+          rules:
+            - apiGroups: [argoproj.io]
+              resources: [workflows, workflowtemplates, cronworkflows, workfloweventbindings]
+              verbs: [get, list, watch, create, update, patch, delete]
+            - apiGroups: ['']
+              resources: [pods, pods/log, events, configmaps, serviceaccounts]
+              verbs: [get, list, watch]
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata: {name: certification-ui, namespace: argo}
+          roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: certification-ui}
+          subjects: [{kind: ServiceAccount, name: certification-ui, namespace: argo}]
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRole
+          metadata: {name: kubeadm-lab-workflow-ui}
+          rules:
+            - apiGroups: ['']
+              resources: [namespaces]
+              verbs: [get, list, watch]
+            - apiGroups: [argoproj.io]
+              resources: [clusterworkflowtemplates]
+              verbs: [get, list, watch]
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata: {name: kubeadm-lab-workflow-ui}
+          roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeadm-lab-workflow-ui}
+          subjects: [{kind: ServiceAccount, name: certification-ui, namespace: argo}]
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata: {name: workflow-executor, namespace: argo}
+          rules:
+            - apiGroups: [argoproj.io]
+              resources: [workflowtaskresults]
+              verbs: [create, patch]
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata: {name: workflow-executor, namespace: argo}
+          roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: workflow-executor}
+          subjects: [{kind: ServiceAccount, name: workflow-executor, namespace: argo}]

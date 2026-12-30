@@ -2,6 +2,7 @@
 certification: cnpe
 controller_supply_chain_tools: true
 practice_image_builder: true
+certification_persist_data: true
 vagrant_master_memory_mb: 6144
 k8s_version: v1.36
 cni_plugin: calico

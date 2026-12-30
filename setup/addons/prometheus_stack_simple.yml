@@ -1,6 +1,7 @@
 ---
 - name: Reconcile monitoring through an Argo CD Application
   hosts: '{{ control_plane_hosts }}[0]'
+  gather_facts: false
   become: true
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
@@ -8,6 +9,7 @@
     tool_name: kube-prometheus-stack chart 93.1.0
     tool_kubernetes_min: 1.25.0
     tool_kubernetes_max: 1.38.0
+    monitoring_version: '{{ prometheus_chart_version | default(tool_versions.prometheus_stack) }}'
   tasks:
     - name: Run tasks/cluster_access.yml
       ansible.builtin.import_tasks: ../tasks/cluster_access.yml
@@ -21,6 +23,57 @@
           - crd
           - applications.argoproj.io
       changed_when: false
+    - name: Register missing monitoring APIs before the large Pluralsight sync
+      when: pluralsight_lab and not ansible_check_mode
+      vars:
+        chart_name: 'kube-prometheus-stack-{{ monitoring_version }}'
+        chart_path: '{{ repository_root }}/artifacts/{{ chart_name }}.tgz'
+      block:
+        - name: Use the selected cluster for controller-side provisioning
+          ansible.builtin.include_tasks: ../tasks/controller_access.yml
+          when: controller_kubeconfig is not defined
+        - name: Download the same chart revision used by Argo CD
+          ansible.builtin.include_tasks: ../tasks/controller_download.yml
+          vars:
+            controller_download_path: '{{ chart_path }}'
+            download_spec:
+              url: 'https://github.com/prometheus-community/helm-charts/releases/download/{{ chart_name }}/{{ chart_name }}.tgz'
+              checksum: '{{ monitoring_chart_checksum | default("sha256:9d727ffda3995720dd66a46c94ee6f18eecf1c8fe560ec47824f9335b05145d2") }}'
+        - name: Bootstrap only absent definitions and leave upgrades to Argo CD
+          delegate_to: localhost
+          become: false
+          environment:
+            KUBECONFIG: '{{ controller_kubeconfig }}'
+          block:
+            - name: Read the chart's resource definitions
+              ansible.builtin.command:
+                argv: ['{{ helm_binary }}', show, crds, '{{ chart_path }}']
+              register: chart_crds
+              changed_when: false
+            - name: Read installed API names
+              ansible.builtin.command: kubectl get crd -o jsonpath={.items[*].metadata.name}
+              register: existing_crds
+              changed_when: false
+            - name: Create missing definitions sequentially through kubectl
+              ansible.builtin.command:
+                argv: [kubectl, create, -f, '-']
+                # Keep schema literals such as an unquoted "=" in the original Kubernetes YAML.
+                stdin: |
+                  {% for doc in chart_crds.stdout.split('\n---\n') %}
+                  {% if doc | regex_findall('(?m)^  name: ([a-z0-9.-]+)$') | difference(existing_crds.stdout.split()) %}
+                  ---
+                  {{ doc }}
+                  {% endif %}
+                  {% endfor %}
+              when: >-
+                chart_crds.stdout | regex_findall('(?m)^  name: ([a-z0-9.-]+)$')
+                | difference(existing_crds.stdout.split()) | length > 0
+              changed_when: true
+            - name: Wait for the chart APIs before the operator discovers its controllers
+              ansible.builtin.command:
+                argv: [kubectl, wait, --for=condition=Established, --timeout=120s, -f, '-']
+                stdin: '{{ chart_crds.stdout }}'
+              changed_when: false
     - name: Prepare the monitoring namespace before its administrator secret
       ansible.builtin.include_tasks: ../tasks/namespace.yml
       vars:
@@ -63,58 +116,9 @@
             source:
               repoURL: https://prometheus-community.github.io/helm-charts
               chart: kube-prometheus-stack
-              targetRevision: '{{ prometheus_chart_version | default(tool_versions.prometheus_stack) }}'
+              targetRevision: '{{ monitoring_version }}'
               helm:
-                valuesObject:
-                  grafana:
-                    admin:
-                      existingSecret: kube-prometheus-stack-grafana
-                      userKey: admin-user
-                      passwordKey: admin-password
-                    sidecar:
-                      resources:
-                        requests: {cpu: 10m, memory: 16Mi}
-                        limits: {cpu: 100m, memory: 128Mi}
-                    resources:
-                      requests: {cpu: 50m, memory: 128Mi}
-                      limits: {cpu: 500m, memory: 512Mi}
-                    service:
-                      type: NodePort
-                      nodePort: '{{ lab_nodeports.grafana | int }}'
-                  prometheus:
-                    prometheusSpec:
-                      retention: 6h
-                      retentionSize: 256MB
-                      resources:
-                        requests: {cpu: 100m, memory: 256Mi}
-                        limits: {cpu: '1', memory: 1Gi}
-                    service:
-                      type: NodePort
-                      nodePort: '{{ lab_nodeports.prometheus | int }}'
-                  alertmanager:
-                    alertmanagerSpec:
-                      resources:
-                        requests: {cpu: 10m, memory: 32Mi}
-                        limits: {cpu: 250m, memory: 256Mi}
-                    service:
-                      type: NodePort
-                      nodePort: '{{ lab_nodeports.alertmanager | int }}'
-                  prometheusOperator:
-                    resources:
-                      requests: {cpu: 25m, memory: 64Mi}
-                      limits: {cpu: 500m, memory: 256Mi}
-                    prometheusConfigReloader:
-                      resources:
-                        requests: {cpu: 10m, memory: 16Mi}
-                        limits: {cpu: 100m, memory: 64Mi}
-                  kube-state-metrics:
-                    resources:
-                      requests: {cpu: 25m, memory: 64Mi}
-                      limits: {cpu: 250m, memory: 256Mi}
-                  prometheus-node-exporter:
-                    resources:
-                      requests: {cpu: 10m, memory: 16Mi}
-                      limits: {cpu: 100m, memory: 64Mi}
+                valuesObject: '{{ monitoring_values | combine(certification_helm_values["kube-prometheus-stack"] | default({}), recursive=true) }}'
             destination:
               server: https://kubernetes.default.svc
               namespace: monitoring
@@ -124,7 +128,86 @@
                 selfHeal: true
               syncOptions:
                 - ServerSideApply=true
+                - ApplyOutOfSyncOnly=true
                 - CreateNamespace=true
+        monitoring_values:
+          # Leave the chart's config-reloader ports on the internal Services.
+          extraManifests:
+            - apiVersion: v1
+              kind: Service
+              metadata: {name: prometheus-ui}
+              spec:
+                type: NodePort
+                selector: {app.kubernetes.io/name: prometheus, operator.prometheus.io/name: kube-prometheus-stack-prometheus}
+                ports: [{name: http-web, port: 9090, nodePort: '{{ lab_nodeports.prometheus | int }}'}]
+            - apiVersion: v1
+              kind: Service
+              metadata: {name: alertmanager-ui}
+              spec:
+                type: NodePort
+                selector: {app.kubernetes.io/name: alertmanager, alertmanager: kube-prometheus-stack-alertmanager}
+                ports: [{name: http-web, port: 9093, nodePort: '{{ lab_nodeports.alertmanager | int }}'}]
+          grafana:
+            admin:
+              existingSecret: kube-prometheus-stack-grafana
+              userKey: admin-user
+              passwordKey: admin-password
+            sidecar:
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 128Mi}
+            resources:
+              requests: {cpu: 50m, memory: 128Mi}
+              limits: {cpu: 500m, memory: 512Mi}
+            startupProbe:
+              httpGet: {path: /api/health, port: grafana}
+              periodSeconds: 10
+              timeoutSeconds: 5
+              failureThreshold: 30
+            service:
+              type: NodePort
+              nodePort: '{{ lab_nodeports.grafana | int }}'
+            persistence:
+              enabled: '{{ certification_persist_data | default(false) | bool }}'
+              storageClassName: local-path
+              size: 1Gi
+            deploymentStrategy:
+              type: Recreate
+          prometheus:
+            prometheusSpec:
+              retention: '{{ "7d" if certification_persist_data | default(false) | bool else "6h" }}'
+              retentionSize: '{{ "1500MB" if certification_persist_data | default(false) | bool else "256MB" }}'
+              storageSpec: >-
+                {{ {'volumeClaimTemplate': {'spec': {'storageClassName': 'local-path', 'accessModes': ['ReadWriteOnce'],
+                'resources': {'requests': {'storage': '2Gi'}}}}} if certification_persist_data | default(false) | bool else {} }}
+              additionalScrapeConfigs: '{{ cnpe_mesh_scrapes if certification | default("") == "cnpe" else [] }}'
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: '1', memory: 1Gi}
+          alertmanager:
+            alertmanagerSpec:
+              storage: >-
+                {{ {'volumeClaimTemplate': {'spec': {'storageClassName': 'local-path', 'accessModes': ['ReadWriteOnce'],
+                'resources': {'requests': {'storage': '512Mi'}}}}} if certification_persist_data | default(false) | bool else {} }}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 250m, memory: 256Mi}
+          prometheusOperator:
+            resources:
+              requests: {cpu: 25m, memory: 64Mi}
+              limits: {cpu: 500m, memory: 256Mi}
+            prometheusConfigReloader:
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+          kube-state-metrics:
+            resources:
+              requests: {cpu: 25m, memory: 64Mi}
+              limits: {cpu: 250m, memory: 256Mi}
+          prometheus-node-exporter:
+            resources:
+              requests: {cpu: 10m, memory: 16Mi}
+              limits: {cpu: 100m, memory: 64Mi}
         manifest_private: false
       when: not ansible_check_mode
     - name: Inspect previous chart ownership of the preserved administrator secret
@@ -144,8 +227,7 @@
           - application/kube-prometheus-stack
           - -n
           - '{{ argocd_namespace | default("argocd") }}'
-          - --for=jsonpath={.status.sync.revision}={{ prometheus_chart_version | default(tool_versions.prometheus_stack)
-            }}
+          - --for=jsonpath={.status.sync.revision}={{ monitoring_version }}
           - --timeout=600s
       changed_when: false
     - name: Wait for kube-prometheus-stack synchronization
@@ -157,7 +239,7 @@
           - -n
           - '{{ argocd_namespace | default("argocd") }}'
           - --for=jsonpath={.status.sync.status}=Synced
-          - --timeout=600s
+          - --timeout=900s
       changed_when: false
     - name: Wait for kube-prometheus-stack health
       ansible.builtin.command:
@@ -172,3 +254,4 @@
       changed_when: false
   vars_files:
     - ../vars/common.yml
+    - ../vars/cnpe_tools.yml

@@ -1,0 +1,44 @@
+---
+- name: Validate the CNPE selection, inventory and controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/common.yml
+  vars:
+    certification: cnpe
+    certification_addons: '{{ cnpe_effective_components }}'
+  tasks:
+    - name: Require an add-on-only run and a supported mesh selection
+      ansible.builtin.assert:
+        that:
+          - not rebuild_lab | default(false) | bool
+          - cnpe_selected_components is sequence and cnpe_selected_components is not string and cnpe_selected_components is not mapping
+          - cnpe_selected_components | unique | length == cnpe_selected_components | length
+          - cnpe_selected_components | difference(cnpe_available_components) | length == 0
+          - cnpe_flagger_provider in ['istio', 'linkerd', 'kubernetes']
+        fail_msg: Select CNPE add-ons without requesting a rebuild.
+    - name: Check the selected inventory and effective add-on dependencies
+      ansible.builtin.import_tasks: tasks/certification_profile.yml
+    - name: Verify required controller commands on the current PATH
+      ansible.builtin.command:
+        argv: '{{ item }}'
+      loop:
+        - [kubectl, version, --client]
+        - [helm, version, --short]
+        - [crane, version]
+      when: item[0] != 'crane' or controller_image_cache | default(not pluralsight_lab) | bool
+      changed_when: false
+      check_mode: false
+
+- name: Verify the existing cluster and the controller's TLS connection
+  import_playbook: cluster/resume_cluster.yml
+
+- name: Reconcile the requested tools on the existing cluster
+  import_playbook: addons/certification_components.yml
+  vars:
+    certification: cnpe
+    certification_addons: '{{ cnpe_effective_components }}'
+    controller_image_cache: '{{ not pluralsight_lab }}'
+    download_via_controller: true
+    certification_persist_data: '{{ cnpe_persist_data | default(true) | bool }}'

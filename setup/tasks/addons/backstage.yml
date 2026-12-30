@@ -3,6 +3,13 @@
   ansible.builtin.include_tasks: ../namespace.yml
   vars:
     addon_namespace: backstage
+- name: Keep Backstage SQLite data across pod restarts
+  ansible.builtin.include_tasks: ../persistent_claim.yml
+  vars:
+    addon_namespace: backstage
+    practice_claim_name: backstage-data
+    practice_claim_size: 1Gi
+  when: certification_persist_data | default(false) | bool
 - name: Provide a local catalog and a credential-free software template
   ansible.builtin.include_tasks: ../apply_manifest.yml
   vars:
@@ -69,20 +76,30 @@
     helm_chart_name: backstage
     helm_chart_version: '{{ tool_versions.backstage_chart }}'
     helm_chart_source: '{{ helm_chart_sources.backstage }}'
+    backstage_persistent: '{{ certification_persist_data | default(false) | bool }}'
+    backstage_url: '{{ backstage_public_url | default("http://" ~ lab_access_host ~ ":" ~ lab_nodeports.backstage) }}'
     helm_values:
       backstage:
-        extraVolumes:
-          - name: practice-catalog
-            configMap:
-              name: backstage-practice-catalog
-        extraVolumeMounts:
-          - name: practice-catalog
-            mountPath: /etc/backstage-practice
-            readOnly: true
+        extraVolumes: >-
+          {{ [{'name': 'practice-catalog', 'configMap': {'name': 'backstage-practice-catalog'}}] +
+          ([{'name': 'data', 'persistentVolumeClaim': {'claimName': 'backstage-data'}}] if backstage_persistent else []) }}
+        extraVolumeMounts: >-
+          {{ [{'name': 'practice-catalog', 'mountPath': '/etc/backstage-practice', 'readOnly': true}] +
+          ([{'name': 'data', 'mountPath': '/var/lib/backstage'}] if backstage_persistent else []) }}
+        strategy: '{{ {"type": "Recreate"} if backstage_persistent else {} }}'
+        podSecurityContext: '{{ {"fsGroup": 1000} if backstage_persistent else {} }}'
         image:
           registry: ghcr.io
           repository: backstage/backstage
           tag: '{{ tool_versions.backstage }}'
+        startupProbe:
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 18
+        readinessProbe:
+          timeoutSeconds: 5
+        livenessProbe:
+          timeoutSeconds: 5
         resources:
           requests:
             cpu: 100m
@@ -93,16 +110,16 @@
         appConfig:
           app:
             title: Certification Lab
-            baseUrl: 'http://{{ lab_access_host }}:{{ lab_nodeports.backstage }}'
+            baseUrl: '{{ backstage_url }}'
           backend:
-            baseUrl: 'http://{{ lab_access_host }}:{{ lab_nodeports.backstage }}'
+            baseUrl: '{{ backstage_url }}'
             listen:
               port: 7007
             cors:
-              origin: 'http://{{ lab_access_host }}:{{ lab_nodeports.backstage }}'
+              origin: '{{ backstage_url }}'
             database:
               client: better-sqlite3
-              connection: ':memory:'
+              connection: '{{ {"directory": "/var/lib/backstage"} if backstage_persistent else ":memory:" }}'
           auth:
             providers:
               guest:

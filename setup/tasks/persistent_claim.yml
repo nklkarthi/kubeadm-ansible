@@ -1,0 +1,16 @@
+---
+- name: Keep data on the lab node's existing disk
+  ansible.builtin.include_tasks: apply_manifest.yml
+  vars:
+    manifest_definition:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: '{{ practice_claim_name }}'
+        namespace: '{{ addon_namespace }}'
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: '{{ practice_claim_size }}'

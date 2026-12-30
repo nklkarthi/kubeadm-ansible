@@ -21,16 +21,6 @@
             limits:
               cpu: 500m
               memory: 256Mi
-- name: Wait for the Argo rollouts controllers
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - rollout
-      - status
-      - deployment/{{ item }}
-      - -n
-      - argo-rollouts
-      - --timeout=600s
-  loop:
-    - argo-rollouts
+- name: Wait for the Argo Rollouts controller
+  ansible.builtin.command: kubectl rollout status deployment/argo-rollouts -n argo-rollouts --timeout=600s
   changed_when: false

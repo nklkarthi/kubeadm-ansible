@@ -1,0 +1,70 @@
+---
+- name: Protect the owned server certificate directory
+  ansible.builtin.file:
+    path: /etc/kubernetes/addons/{{ argo_tls_app }}-tls
+    state: directory
+    mode: '0700'
+- name: Check the lab certificate identity and remaining week of validity
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - verify
+      - -CAfile
+      - /etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.crt
+      - '{{ "-verify_ip" if lab_access_host is match("^[0-9.]+$") else "-verify_hostname" }}'
+      - '{{ lab_access_host }}'
+      - -attime
+      - '{{ (now(fmt="%s") | int + 604800) | string }}'
+      - /etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.crt
+  register: lab_argo_cert
+  changed_when: false
+  failed_when: false
+- name: Issue the owned lab certificate with the actual UI endpoint in its SANs
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -nodes
+      - -newkey
+      - rsa:2048
+      - -keyout
+      - /etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.key
+      - -out
+      - /etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.crt
+      - -days
+      - '90'
+      - -subj
+      - /CN={{ argo_tls_app }}-lab
+      - -addext
+      - 'subjectAltName={{ "IP:" if lab_access_host is match("^[0-9.]+$") else "DNS:" }}{{ lab_access_host }},DNS:localhost,IP:127.0.0.1,DNS:{{ argo_tls_app }}-server,DNS:{{ argo_tls_app }}-server.{{ argo_tls_namespace | default(argo_tls_app) }}.svc'
+  when: lab_argo_cert.rc != 0
+  changed_when: true
+  no_log: true
+- name: Restrict the owned server private key
+  ansible.builtin.file:
+    path: /etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.key
+    mode: '0600'
+- name: Read the owned server certificate and key
+  ansible.builtin.slurp:
+    src: '/etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.{{ item }}'
+  loop: [crt, key]
+  register: lab_argo_tls
+  no_log: true
+- name: Reconcile the declared Argo server certificate
+  ansible.builtin.include_tasks: ../apply_manifest.yml
+  vars:
+    manifest_private: true
+    manifest_definition:
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: '{{ argo_tls_app }}-server-tls', namespace: '{{ argo_tls_namespace | default(argo_tls_app) }}'}
+      type: kubernetes.io/tls
+      data:
+        tls.crt: '{{ lab_argo_tls.results[0].content }}'
+        tls.key: '{{ lab_argo_tls.results[1].content }}'
+- name: Fetch only the public server certificate for controller-side trust
+  ansible.builtin.fetch:
+    src: /etc/kubernetes/addons/{{ argo_tls_app }}-tls/server.crt
+    dest: '{{ argo_tls_ca_path }}'
+    flat: true

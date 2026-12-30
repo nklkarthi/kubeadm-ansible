@@ -31,6 +31,12 @@
 - name: Initialize monitoring interface credentials
   ansible.builtin.include_tasks: access/monitoring.yml
   when: "'monitoring' in certification_addons | default([])"
+- name: Record the standalone mesh Prometheus interface
+  ansible.builtin.set_fact:
+    lab_ui_services: '{{ lab_ui_services + [{"name": "Istio Prometheus", "url": mesh_prometheus_url, "health_url": mesh_prometheus_url ~ "/-/ready"}] }}'
+  vars:
+    mesh_prometheus_url: 'http://{{ lab_access_host }}:{{ lab_nodeports.istio_prometheus }}'
+  when: cnpe_istio_prometheus
 - name: Initialize workflow interface access
   ansible.builtin.include_tasks: access/workflows.yml
   when: "'workflows' in certification_addons | default([])"
@@ -41,13 +47,40 @@
   ansible.builtin.set_fact:
     lab_ui_services: '{{ lab_ui_services + [{"name": "Backstage", "url": "http://" ~ lab_access_host ~ ":" ~ lab_nodeports.backstage, "health_url": "http://" ~ lab_access_host ~ ":" ~ lab_nodeports.backstage ~ "/.backstage/health/v1/readiness", "authentication": "Choose Guest on the sign-in page"}] }}'
   when: "'backstage' in certification_addons | default([])"
+- name: Record the selected Pluralsight exercise interfaces
+  ansible.builtin.set_fact:
+    lab_ui_services: '{{ lab_ui_services + [{"name": item.name, "url": endpoint, "health_url": endpoint}] }}'
+  vars:
+    endpoint: 'http://{{ lab_access_host }}:{{ item.path }}'
+  loop:
+    - {component: jaeger, name: Jaeger, path: '30083/'}
+    - {component: opencost, name: OpenCost, path: '30089/'}
+    - {component: bookinfo, name: Bookinfo, path: '{{ lab_nodeports.istio_http }}/productpage'}
+  when: pluralsight_lab and item.component in certification_addons | default([])
 - name: Record the Hubble interface
   ansible.builtin.set_fact:
     lab_ui_services: '{{ lab_ui_services + [{"name": "Hubble", "url": "http://" ~ lab_access_host ~ ":" ~ (lab_nodeports.hubble_ui | default(30098)), "health_url": "http://" ~ lab_access_host ~ ":" ~ (lab_nodeports.hubble_ui | default(30098)), "authentication": "Local lab interface"}] }}'
   when: cni_plugin | default('calico') == 'cilium'
-- name: Record the Rollouts dashboard command
+- name: Check whether the Rollouts dashboard supports a loopback address
+  ansible.builtin.command:
+    argv: ['{{ rollouts_binary }}', dashboard, --help]
+  delegate_to: localhost
+  become: false
+  register: rollouts_dashboard_help
+  changed_when: false
+  failed_when: false
+  when: "'rollouts' in certification_addons | default([])"
+- name: Record the Rollouts dashboard or CLI watch command
+  vars:
+    rollouts_watch:
+      name: Argo Rollouts
+      command: kubectl --context {{ lab_client_context }} get rollouts -A -w
+    rollouts_dashboard:
+      name: Argo Rollouts
+      url: http://127.0.0.1:3100
+      command: kubectl argo rollouts dashboard --context {{ lab_client_context }} --address 127.0.0.1 --port 3100 -n default
   ansible.builtin.set_fact:
-    lab_ui_services: '{{ lab_ui_services + [{"name": "Argo Rollouts", "url": "http://localhost:3100", "command": "kubectl argo rollouts dashboard --port 3100 -n default", "authentication": "Uses the current Kubernetes context"}] }}'
+    lab_ui_services: '{{ lab_ui_services + [rollouts_dashboard if "--address" in rollouts_dashboard_help.stdout | default("") else rollouts_watch] }}'
   when: "'rollouts' in certification_addons | default([])"
 - name: Verify selected direct web interfaces from the controller
   ansible.builtin.uri:
@@ -81,7 +114,7 @@
   no_log: true
 - name: Show active UI endpoints without printing credentials
   ansible.builtin.debug:
-    msg: '{{ item.name }}: {{ item.url }}{{ " — start with: " ~ item.command if item.command is defined else "" }}'
+    msg: '{{ item.name }}: {{ [item.url | default(""), item.command | default("")] | reject("equalto", "") | join(" — ") }}'
   loop: '{{ lab_ui_services }}'
   loop_control:
     label: '{{ item.name }}'

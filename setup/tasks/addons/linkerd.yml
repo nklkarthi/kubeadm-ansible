@@ -1,0 +1,72 @@
+---
+- name: Prepare the Linkerd control plane namespace
+  ansible.builtin.include_tasks: ../namespace.yml
+  vars:
+    addon_namespace: linkerd
+- name: Install Gateway API CRDs if Traefik was not selected
+  ansible.builtin.include_tasks: ../gateway_api.yml
+  when: "'traefik' not in certification_addons"
+- name: Install Linkerd's API definitions
+  ansible.builtin.include_tasks: ../helm_release.yml
+  vars:
+    helm_release_name: linkerd-crds
+    helm_namespace: linkerd
+    helm_chart_name: linkerd-crds
+    helm_chart_version: '{{ tool_versions.linkerd_chart }}'
+    helm_chart_source: '{{ helm_chart_sources.linkerd_crds }}'
+    helm_values: {}
+- name: Check for the Linkerd identity issuer stored in the cluster
+  ansible.builtin.command: kubectl -n linkerd get secret linkerd-identity-issuer --ignore-not-found -o name
+  register: linkerd_issuer
+  changed_when: false
+- name: Generate a lab trust root and issuer once per cluster
+  when: linkerd_issuer.stdout | length == 0 and not ansible_check_mode
+  block:
+    - name: Allocate a private directory on the control plane for temporary keys
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: linkerd-identity-
+      register: linkerd_identity_temp
+    - name: Generate ECDSA certificates and save the issuer as a Kubernetes TLS secret
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -sha256 -days 3650 \
+          -subj /CN=root.linkerd.cluster.local -addext 'basicConstraints=critical,CA:TRUE,pathlen:1' \
+          -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout root.key -out ca.crt
+        openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+          -subj /CN=identity.linkerd.cluster.local -keyout tls.key -out issuer.csr
+        printf '%s\n' 'basicConstraints=critical,CA:TRUE,pathlen:0' 'keyUsage=critical,keyCertSign,cRLSign' > issuer.ext
+        openssl x509 -req -in issuer.csr -CA ca.crt -CAkey root.key -CAcreateserial \
+          -days 730 -sha256 -extfile issuer.ext -out tls.crt
+        kubectl -n linkerd create secret generic linkerd-identity-issuer --type=kubernetes.io/tls \
+          --from-file=tls.key --from-file=tls.crt --from-file=ca.crt
+      args:
+        chdir: '{{ linkerd_identity_temp.path }}'
+      changed_when: true
+      no_log: true
+  always:
+    - name: Remove temporary Linkerd key material
+      ansible.builtin.file:
+        path: '{{ linkerd_identity_temp.path }}'
+        state: absent
+      when: linkerd_identity_temp.path is defined
+- name: Read the stored Linkerd public trust root
+  ansible.builtin.command:
+    argv: [kubectl, -n, linkerd, get, secret, linkerd-identity-issuer, '-o=jsonpath={.data.ca\.crt}']
+  register: linkerd_trust_root
+  changed_when: false
+  failed_when: linkerd_trust_root.rc != 0 or linkerd_trust_root.stdout | length == 0
+- name: Reconcile Linkerd using the cluster's existing issuer
+  ansible.builtin.include_tasks: ../helm_release.yml
+  vars:
+    helm_release_name: linkerd-control-plane
+    helm_namespace: linkerd
+    helm_chart_name: linkerd-control-plane
+    helm_chart_version: '{{ tool_versions.linkerd_chart }}'
+    helm_chart_source: '{{ helm_chart_sources.linkerd }}'
+    helm_values:
+      identityTrustAnchorsPEM: '{{ linkerd_trust_root.stdout | b64decode }}'
+      identity:
+        issuer:
+          scheme: kubernetes.io/tls

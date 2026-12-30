@@ -8,9 +8,14 @@
   vars:
     addon_namespace: local-path-storage
     manifest_name: local-path-{{ tool_versions.local_path_provisioner }}
+    manifest_checksum: sha256:9781b39c24f3f651bd6d6e41b561e04e4904bbdb6d4f8c7a6009df3a702dcd65
     manifest_url: https://raw.githubusercontent.com/rancher/local-path-provisioner/{{ tool_versions.local_path_provisioner
       }}/deploy/local-path-storage.yaml
     manifest_patches:
+      - kind: Deployment
+        name: local-path-provisioner
+        container_overrides:
+          local-path-provisioner: '{{ {"readinessProbe": {"timeoutSeconds": 5}} if pluralsight_lab else {} }}'
       - kind: StorageClass
         name: local-path
         value:

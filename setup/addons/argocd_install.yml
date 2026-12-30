@@ -1,6 +1,7 @@
 ---
 - name: Install a pinned Argo CD release without deleting applications
   hosts: '{{ control_plane_hosts }}[0]'
+  gather_facts: false
   become: true
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
@@ -12,6 +13,13 @@
     tool_kubernetes_max: 1.38.0
     argocd_http_port: '{{ argocd_nodeport | default(lab_nodeports.argocd_http) | int }}'
     argocd_https_port: '{{ argocd_tls_nodeport | default(lab_nodeports.argocd_https) | int }}'
+    argocd_exposure: '{{ argocd_service_type | default("NodePort") }}'
+    lab_argocd_ca_path: '{{ repository_root }}/artifacts/access/pluralsight-argocd.crt'
+    argocd_http: {name: http, port: 80, targetPort: 8080, nodePort: '{{ argocd_http_port | int }}'}
+    argocd_https: {name: https, port: 443, targetPort: 8080, nodePort: '{{ argocd_https_port | int }}'}
+    argocd_nodeport_spec:
+      type: NodePort
+      ports: '{{ [argocd_https] if pluralsight_lab else [argocd_http, argocd_https] }}'
   tasks:
     - name: Run tasks/cluster_access.yml
       ansible.builtin.import_tasks: ../tasks/cluster_access.yml
@@ -21,13 +29,42 @@
       ansible.builtin.assert:
         that:
           - argocd_version is match('^v3\.6\.')
-          - argocd_http_port | int >= 30000
-          - argocd_https_port | int <= 32767
-          - argocd_http_port | int != argocd_https_port | int
+          - argocd_exposure in ['ClusterIP', 'NodePort']
+          - 30000 <= argocd_http_port | int <= 32767
+          - 30000 <= argocd_https_port | int <= 32767
+          - pluralsight_lab or argocd_http_port | int != argocd_https_port | int
+          - not pluralsight_lab or not argocd_insecure_http | default(false) | bool
     - name: Run tasks/namespace.yml
       ansible.builtin.import_tasks: ../tasks/namespace.yml
-    - name: Run tasks/download_apply.yml
+    - name: Issue the lab certificate for the stable Pluralsight hostname
+      ansible.builtin.include_tasks: ../tasks/access/argo_tls.yml
+      vars:
+        argo_tls_app: argocd
+        argo_tls_namespace: '{{ argocd_namespace | default("argocd") }}'
+        argo_tls_ca_path: '{{ lab_argocd_ca_path }}'
+      when: pluralsight_lab and argocd_exposure == 'NodePort'
+    - name: Check for an existing Argo CD installation when monitoring needs it
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - -n
+          - '{{ addon_namespace }}'
+          - deployment/argocd-server
+          - deployment/argocd-repo-server
+          - statefulset/argocd-application-controller
+          - crd/applications.argoproj.io
+          - --ignore-not-found
+          - -o
+          - name
+      register: argocd_dependency
+      changed_when: false
+      when:
+        - cnpe_components is defined and 'argocd' not in cnpe_components
+        - lab_argo_cert.rc | default(0) == 0
+    - name: Reconcile an explicit Argo CD selection or install a missing dependency
       ansible.builtin.import_tasks: ../tasks/download_apply.yml
+      when: argocd_dependency.stdout_lines | default([]) | length != 4
       vars:
         manifest_url: https://raw.githubusercontent.com/argoproj/argo-cd/{{ argocd_version }}/manifests/install.yaml
         manifest_checksum: '{{ manifest_checksums.argocd }}'
@@ -41,6 +78,7 @@
                 template:
                   metadata:
                     annotations:
+                      kubeadm-lab/server-certificate: '{{ lab_argo_tls.results[0].content | hash("sha256") if pluralsight_lab and argocd_exposure == "NodePort" else "default" }}'
                       kubeadm-lab/server-insecure: '{{ (argocd_insecure_http | default(false) | bool) | ternary("true",
                         "false") }}'
           - kind: ConfigMap
@@ -52,33 +90,50 @@
           - kind: Service
             name: argocd-server
             value:
-              spec:
-                type: NodePort
-                ports:
-                  - name: http
-                    port: 80
-                    targetPort: 8080
-                    nodePort: '{{ argocd_http_port | int }}'
-                  - name: https
-                    port: 443
-                    targetPort: 8080
-                    nodePort: '{{ argocd_https_port | int }}'
-    - name: Wait for deployment/argocd-server
+              spec: '{{ argocd_nodeport_spec if argocd_exposure == "NodePort" else {"type": "ClusterIP"} }}'
+    - name: Wait for the API, Git repository server and application controller
+      delegate_to: '{{ "localhost" if controller_kubeconfig is defined else inventory_hostname }}'
+      become: '{{ controller_kubeconfig is not defined }}'
+      environment:
+        KUBECONFIG: '{{ controller_kubeconfig | default("/etc/kubernetes/admin.conf") }}'
       ansible.builtin.command:
         argv:
           - kubectl
           - rollout
           - status
-          - deployment/argocd-server
+          - '{{ item }}'
           - -n
           - '{{ addon_namespace }}'
           - --timeout=300s
+      loop:
+        - deployment/argocd-server
+        - deployment/argocd-repo-server
+        - statefulset/argocd-application-controller
       changed_when: false
+    - name: Verify the Pluralsight HTTPS NodePort from the controller
+      ansible.builtin.uri:
+        url: 'https://{{ lab_access_host }}:{{ argocd_https_port }}/healthz'
+        ca_path: '{{ lab_argocd_ca_path }}'
+        timeout: 10
+      delegate_to: localhost
+      become: false
+      register: argocd_health
+      until: argocd_health.status == 200
+      retries: 18
+      delay: 5
+      when: pluralsight_lab and argocd_exposure == 'NodePort'
     - name: Show the endpoint and credential retrieval command
       ansible.builtin.debug:
         msg: 'Argo CD: {{ ''http'' if argocd_insecure_http | default(false) | bool else ''https'' }}://{{ ansible_host
           | default(inventory_hostname) }}:{{ argocd_http_port if argocd_insecure_http | default(false) | bool
           else argocd_https_port }}. Retrieve the initial admin secret with kubectl -n {{ addon_namespace }}
           get secret argocd-initial-admin-secret; it is not printed by Ansible.'
+      when: argocd_exposure == 'NodePort'
+    - name: Show the local Argo CD access command
+      ansible.builtin.debug:
+        msg: >-
+          Run kubectl -n {{ addon_namespace }} port-forward svc/argocd-server 8080:443
+          and open {{ "http" if argocd_insecure_http | default(false) | bool else "https" }}://localhost:8080.
+      when: argocd_exposure == 'ClusterIP'
   vars_files:
     - ../vars/common.yml

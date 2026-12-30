@@ -1,0 +1,117 @@
+---
+cnpe_tool_catalog:
+  flux:
+    namespace: flux-system
+    version: v2.9.5
+    url: https://github.com/fluxcd/flux2/releases/download/v2.9.5/install.yaml
+    checksum: sha256:cc3dcd743af16215838b6937e1fce83745bf24c0dcc6c59737c59df15429caaf
+  tekton:
+    namespace: tekton-pipelines
+    version: v1.20.0
+    url: https://github.com/tektoncd/pipeline/releases/download/v1.20.0/release.yaml
+    checksum: sha256:3874744ba621599aecd6680006cd1bd3aaf7a761db8f6e37d62c8ae41deee958
+  flagger:
+    namespace: flagger-system
+    version: 1.45.0
+    chart: flagger
+    url: https://flagger.app/flagger-1.45.0.tgz
+    checksum: sha256:397abd82e40f8bb57fa3a81bbb45b604e4f81a9c22c3b4ae16f3d95992b7940e
+    values:
+      meshProvider: '{{ "gatewayapi:v1" if cnpe_flagger_provider == "linkerd" else cnpe_flagger_provider }}'
+      metricsServer: >-
+        {{ 'http://prometheus.istio-system.svc:9090' if cnpe_istio_prometheus
+        else 'http://' ~ cnpe_prometheus_service ~ '.' ~ cnpe_prometheus_namespace ~ '.svc:' ~ cnpe_prometheus_port }}
+      serviceMonitor:
+        enabled: '{{ not cnpe_istio_prometheus }}'
+        labels: {release: kube-prometheus-stack}
+      podAnnotations:
+        linkerd.io/inject: '{{ "enabled" if cnpe_flagger_provider == "linkerd" else "disabled" }}'
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 250m, memory: 256Mi}
+  gatekeeper:
+    namespace: gatekeeper-system
+    version: 3.24.0
+    chart: gatekeeper
+    url: https://open-policy-agent.github.io/gatekeeper/charts/gatekeeper-3.24.0.tgz
+    checksum: sha256:f27fd9b217c8f6743418acbd9f6d5e9940c8f4d56791370b627e7cc71966c28b
+    hooks: true
+    values:
+      replicas: 1
+      postInstall:
+        labelNamespace: {enabled: false}
+        probeWebhook: {enabled: false}
+      controllerManager:
+        resources:
+          requests: {cpu: 50m, memory: 128Mi}
+          limits: {cpu: 500m, memory: 512Mi}
+      audit:
+        resources:
+          requests: {cpu: 25m, memory: 96Mi}
+          limits: {cpu: 500m, memory: 512Mi}
+  opencost:
+    namespace: opencost
+    version: 2.5.37
+    chart: opencost
+    url: https://github.com/opencost/opencost-helm-chart/releases/download/opencost-2.5.37/opencost-2.5.37.tgz
+    checksum: sha256:b11f5e0cb3c394fd1e2b9a56f4ffa72ab1dedde2cdf8672b12c6ef8430a1f35d
+    values:
+      extraObjects: '{{ [opencost_ui] if pluralsight_lab else [] }}'
+      opencost:
+        mcp: {enabled: false}
+        # The chart mounts a writable config directory for its sample pricing model.
+        customPricing:
+          enabled: true
+        metrics:
+          serviceMonitor:
+            enabled: true
+            additionalLabels: {release: kube-prometheus-stack}
+        prometheus:
+          internal:
+            serviceName: '{{ cnpe_prometheus_service }}'
+            namespaceName: '{{ cnpe_prometheus_namespace }}'
+            port: '{{ cnpe_prometheus_port | int }}'
+        exporter:
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+
+# Use a UI-only Service so Helm does not allocate a NodePort for the cost API.
+opencost_ui:
+  apiVersion: v1
+  kind: Service
+  metadata: {name: opencost-ui}
+  spec:
+    type: NodePort
+    selector:
+      app.kubernetes.io/name: opencost
+      app.kubernetes.io/instance: opencost
+    ports: [{name: http-ui, port: 9090, nodePort: 30089}]
+
+cnpe_mesh_scrapes:
+  - job_name: istio-proxy
+    scrape_interval: 15s
+    metrics_path: /stats/prometheus
+    kubernetes_sd_configs:
+      - role: pod
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_name, __meta_kubernetes_pod_container_port_name]
+        action: keep
+        regex: 'istio-proxy;http-envoy-prom'
+  - job_name: linkerd-proxy
+    scrape_interval: 15s
+    kubernetes_sd_configs:
+      - role: pod
+    relabel_configs:
+      - source_labels:
+          - __meta_kubernetes_pod_container_name
+          - __meta_kubernetes_pod_container_port_name
+          - __meta_kubernetes_pod_label_linkerd_io_control_plane_ns
+        action: keep
+        regex: 'linkerd-proxy;linkerd-admin;linkerd'
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_linkerd_io_proxy_deployment]
+        target_label: deployment

@@ -3,9 +3,16 @@
   ansible.builtin.include_tasks: ../namespace.yml
   vars:
     addon_namespace: argo
-- name: Inspect whether workflow UI access has already supplied its server certificate
-  ansible.builtin.command: kubectl get secret argo-server-tls -n argo --ignore-not-found -o name
-  register: workflow_ui_certificate
+- name: Issue a dedicated Workflows certificate before starting the UI
+  ansible.builtin.include_tasks: ../access/argo_tls.yml
+  vars:
+    argo_tls_app: argo
+    argo_tls_ca_path: '{{ repository_root }}/artifacts/access/argo-server.crt'
+- name: Reconcile workflow access and executor identities
+  ansible.builtin.include_tasks: ../workflow_identities.yml
+- name: Check whether the workflow controller is installed
+  ansible.builtin.command: kubectl get deployment/workflow-controller -n argo --ignore-not-found -o name
+  register: workflow_controller
   changed_when: false
 - name: Install the pinned Argo workflows components
   ansible.builtin.include_tasks: ../download_apply.yml
@@ -14,14 +21,19 @@
     manifest_checksum: '{{ manifest_checksums.workflows }}'
     manifest_name: workflows-{{ tool_versions.argo_workflows }}
     manifest_url: https://github.com/argoproj/argo-workflows/releases/download/{{ tool_versions.argo_workflows }}/install.yaml
+    manifest_initial_install: '{{ workflow_controller.stdout | length == 0 }}'
+    manifest_request_timeout: 90s
     manifest_patches:
       - kind: Service
         name: argo-server
         value:
           spec:
-            type: NodePort
+            type: '{{ argo_workflows_service_type | default("NodePort") }}'
             ports:
-              - {name: web, port: 2746, targetPort: 2746, nodePort: '{{ lab_nodeports.argo_workflows | default(30100) | int }}'}
+              - >-
+                {{ {'name': 'web', 'port': 2746, 'targetPort': 2746}
+                | combine({'nodePort': lab_nodeports.argo_workflows | default(30100) | int}
+                if argo_workflows_service_type | default('NodePort') == 'NodePort' else {}) }}
       - kind: Deployment
         name: workflow-controller
         container_resources:
@@ -34,9 +46,15 @@
               memory: 512Mi
       - kind: Deployment
         name: argo-server
+        value:
+          spec:
+            template:
+              metadata:
+                annotations:
+                  kubeadm-lab/server-certificate: '{{ lab_argo_tls.results[0].content | hash("sha256") }}'
         container_args:
           argo-server:
-            add: '{{ ["--tls-certificate-secret-name=argo-server-tls"] if workflow_ui_certificate.stdout | length > 0 else [] }}'
+            add: [--tls-certificate-secret-name=argo-server-tls]
         container_resources:
           argo-server:
             requests:

@@ -1,6 +1,7 @@
 ---
 - name: Install explicitly selected certification tools
   hosts: '{{ control_plane_hosts }}[0]'
+  gather_facts: false
   become: true
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
@@ -51,6 +52,10 @@
     - name: Install kube-bench without running an assumed CIS benchmark
       when: install_kube_bench | default(false) | bool
       block:
+        - name: Identify the architecture for the kube-bench package
+          ansible.builtin.setup:
+            gather_subset: ['!all', '!min', architecture]
+          when: ansible_facts.architecture is not defined
         - name: Read installed assessment-tool packages
           ansible.builtin.package_facts:
             manager: apt

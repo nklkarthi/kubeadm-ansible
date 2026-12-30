@@ -1,0 +1,76 @@
+---
+- name: Prepare the Jaeger namespace before creating trace storage
+  ansible.builtin.include_tasks: ../namespace.yml
+  vars:
+    addon_namespace: jaeger
+- name: Keep local Jaeger trace data across pod restarts
+  ansible.builtin.include_tasks: ../persistent_claim.yml
+  vars:
+    addon_namespace: jaeger
+    practice_claim_name: jaeger-traces
+    practice_claim_size: 2Gi
+  when: certification_persist_data | default(false) | bool
+- name: Deploy the single-replica Jaeger v2 lab collector and query service
+  ansible.builtin.include_tasks: ../helm_release.yml
+  vars:
+    helm_release_name: jaeger
+    helm_namespace: jaeger
+    helm_chart_name: jaeger
+    helm_chart_version: '{{ tool_versions.jaeger_chart }}'
+    helm_chart_source: '{{ helm_chart_sources.jaeger }}'
+    jaeger_volume: >-
+      {{ {'name': 'traces', 'persistentVolumeClaim': {'claimName': 'jaeger-traces'}}
+      if certification_persist_data | default(false) | bool else {'name': 'traces', 'emptyDir': {}} }}
+    # Keep the chart's ingestion and management ports internal.
+    jaeger_ui:
+      apiVersion: v1
+      kind: Service
+      metadata: {name: jaeger-ui}
+      spec:
+        type: NodePort
+        selector:
+          app.kubernetes.io/name: jaeger
+          app.kubernetes.io/instance: jaeger
+          app.kubernetes.io/component: all-in-one
+        ports: [{name: http-query, port: 16686, nodePort: 30083}]
+    helm_values:
+      extraObjects: '{{ [jaeger_ui] if pluralsight_lab else [] }}'
+      jaeger:
+        strategy: {type: Recreate}
+        resources:
+          requests: {cpu: 50m, memory: 128Mi}
+          limits: {cpu: 500m, memory: 768Mi}
+        extraVolumes: ['{{ jaeger_volume }}']
+        extraVolumeMounts:
+          - {name: traces, mountPath: /badger}
+      userconfig:
+        extensions:
+          healthcheckv2:
+            use_v2: true
+            http: {endpoint: '0.0.0.0:13133'}
+          jaeger_query:
+            storage: {traces: lab_traces}
+          jaeger_storage:
+            backends:
+              lab_traces:
+                badger:
+                  ephemeral: false
+                  directories: {keys: /badger/keys, values: /badger/values}
+                  ttl: {spans: 48h}
+        receivers:
+          otlp:
+            protocols:
+              grpc: {endpoint: '0.0.0.0:4317'}
+              http: {endpoint: '0.0.0.0:4318'}
+        processors:
+          batch: {}
+        exporters:
+          jaeger_storage_exporter:
+            trace_storage: lab_traces
+        service:
+          extensions: [healthcheckv2, jaeger_storage, jaeger_query]
+          pipelines:
+            traces:
+              receivers: [otlp]
+              processors: [batch]
+              exporters: [jaeger_storage_exporter]
